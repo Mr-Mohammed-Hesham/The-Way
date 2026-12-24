@@ -28,6 +28,7 @@ import { useApp } from '../../context/AppContext';
 import { AppSection } from '../../types';
 import { TheWayLogo } from '../common/TheWayLogo';
 import { InstallAppButton } from '../common/InstallAppPrompt';
+import { TeachingFilesButton } from '../common/TeachingFilesButton';
 import { ConfirmModal } from '../common/ConfirmModal';
 
 interface SidebarProps {
@@ -260,6 +261,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
               );
             })}
         </nav>
+
+        {/* Teaching Files Drive Quick Link (Teachers & Admin) */}
+        <div className="px-3 pt-2">
+          <TeachingFilesButton variant="sidebar" user={currentUser} />
+        </div>
 
         {/* Install App Sidebar Action */}
         <div className="p-3 border-t border-slate-800/80 bg-[#0C1222]">

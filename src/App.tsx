@@ -60,7 +60,8 @@ const MainContent: React.FC = () => {
     setActiveReceiptPayment,
     activeIdCardStudent,
     setActiveIdCardStudent,
-    canViewSection
+    canViewSection,
+    settings
   } = useApp();
 
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -177,12 +178,16 @@ const MainContent: React.FC = () => {
   const currentTeacherForEdit = teachers.find(t => t.id === selectedTeacherId);
 
   return (
-    <div className="flex h-screen bg-slate-100 dark:bg-slate-900 font-sans antialiased text-slate-900 dark:text-slate-100 overflow-hidden transition-colors" dir="rtl">
+    <div className="flex h-screen bg-[#F4F7FB] dark:bg-[#0B1120] font-sans antialiased text-slate-900 dark:text-slate-100 overflow-hidden transition-colors relative" dir="rtl">
+      {/* Subtle Ambient Radial Lighting for Premium Feel */}
+      <div className="fixed top-0 right-1/3 w-[500px] h-[500px] bg-blue-400/5 dark:bg-blue-500/5 rounded-full blur-[140px] pointer-events-none" />
+      <div className="fixed bottom-0 left-1/4 w-[600px] h-[600px] bg-amber-400/5 dark:bg-amber-500/5 rounded-full blur-[160px] pointer-events-none" />
+
       {/* Sidebar Navigation */}
       <Sidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden">
+      <div className="flex-1 flex flex-col h-full overflow-hidden relative z-10">
         {/* Top Header */}
         <Header
           onOpenSearch={() => setIsGlobalSearchOpen(true)}
@@ -194,7 +199,7 @@ const MainContent: React.FC = () => {
         />
 
         {/* Dynamic Page Views Container */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6">
+        <main className="flex-1 overflow-y-auto p-3 sm:p-5 lg:p-7 space-y-6 scrollbar-thin">
           {/* Detailed Student View */}
           {selectedStudentId ? (
             <StudentDetailView
@@ -288,6 +293,13 @@ const MainContent: React.FC = () => {
               {activeTab === 'audit' && canViewSection('audit') && <AuditLogView />}
             </>
           )}
+
+          {/* Global Platform Copyright Footer */}
+          <footer className="mt-10 pt-5 pb-4 border-t border-slate-200/80 dark:border-slate-800 text-center text-xs text-slate-500 dark:text-slate-400">
+            <p className="font-medium">
+              © {new Date().getFullYear()} {settings.centerName} · Your Way To Success · جميع الحقوق محفوظة
+            </p>
+          </footer>
         </main>
       </div>
 

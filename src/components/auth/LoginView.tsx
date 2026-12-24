@@ -18,7 +18,8 @@ export const LoginView: React.FC = () => {
     login,
     lastAuthError,
     clearAuthError,
-    requestPasswordReset
+    requestPasswordReset,
+    settings
   } = useApp();
 
   const [username, setUsername] = useState('');
@@ -221,7 +222,7 @@ export const LoginView: React.FC = () => {
 
       {/* Footer */}
       <footer className="w-full max-w-5xl z-10 text-center py-3 text-xs text-slate-500">
-        <p>The Way Training Center © 2026 • Your Way To Success • جميع الحقوق محفوظة</p>
+        <p>© {new Date().getFullYear()} {settings.centerName} · Your Way To Success · جميع الحقوق محفوظة</p>
       </footer>
     </div>
   );

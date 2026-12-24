@@ -29,6 +29,8 @@ import {
 import { useApp } from '../../../context/AppContext';
 import { StatCard } from '../../common/StatCard';
 import { Badge } from '../../common/Badge';
+import { TeachingFilesButton } from '../../common/TeachingFilesButton';
+import { TheWayLogo } from '../../common/TheWayLogo';
 import { formatCurrency, formatTime12h, calculateAttendancePercentage } from '../../../utils/formatters';
 import {
   ResponsiveContainer,
@@ -170,9 +172,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span className="text-amber-300 font-black">{currentUser.department}</span>
             </div>
 
-            <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white flex items-center gap-3">
-              مركز {settings.centerName} التعليمي
-              <Sparkles className="w-6 h-6 text-amber-400 hidden sm:inline" />
+            <h1 className="flex items-center" aria-label={settings.centerName}>
+              <TheWayLogo
+                variant="white"
+                size="custom"
+                customSizeClass="h-16 sm:h-20 md:h-24 max-w-[300px]"
+                className="px-4 py-2 sm:px-5 sm:py-2.5 shadow-xl shadow-black/25 border border-white/80"
+              />
             </h1>
 
             <p className="text-xs sm:text-sm text-indigo-200/90 max-w-2xl leading-relaxed">
@@ -247,6 +253,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </form>
         </div>
       </div>
+
+      {/* Teaching Files Drive Feature Banner (Teachers & Management) */}
+      <TeachingFilesButton variant="dashboard" user={currentUser} />
 
       {/* SECTION: Vibrant Core KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

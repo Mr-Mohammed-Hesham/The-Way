@@ -27,6 +27,7 @@ import { formatArabicDate } from '../../utils/formatters';
 import { UserRole } from '../../types';
 import { TheWayLogo } from '../common/TheWayLogo';
 import { InstallAppButton } from '../common/InstallAppPrompt';
+import { TeachingFilesButton } from '../common/TeachingFilesButton';
 import { ConfirmModal } from '../common/ConfirmModal';
 
 interface HeaderProps {
@@ -120,15 +121,15 @@ export const Header: React.FC<HeaderProps> = ({
           )}
 
           <div className="flex items-center gap-3">
-            <div className="hidden sm:block lg:hidden">
-              <TheWayLogo size="sm" showSlogan={false} />
-            </div>
-
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-black text-slate-900 dark:text-white tracking-tight">
-                  {settings.centerName}
-                </h1>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <TheWayLogo
+                  variant="white"
+                  size="custom"
+                  customSizeClass="h-7 sm:h-9 max-w-[140px]"
+                  className="px-2 py-1"
+                  animated={false}
+                />
                 {liveSessionsCount > 0 && (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -202,6 +203,9 @@ export const Header: React.FC<HeaderProps> = ({
               {isRefreshingPlatform ? 'جاري التحديث...' : 'تحديث المنصة'}
             </span>
           </button>
+
+          {/* Teaching Files Drive Button (for Teachers & Administration) */}
+          <TeachingFilesButton variant="header" user={currentUser} />
 
           {/* Install App Button with animated arrow */}
           <InstallAppButton variant="header" />
