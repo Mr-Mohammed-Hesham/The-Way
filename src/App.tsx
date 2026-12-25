@@ -7,6 +7,7 @@ import React, { useState, useEffect } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { Header } from './components/layout/Header';
+import { AnnouncementsBar } from './components/layout/AnnouncementsBar';
 import { ToastContainer } from './components/layout/ToastContainer';
 import { GlobalSearchModal } from './components/layout/GlobalSearchModal';
 import { LoginView } from './components/auth/LoginView';
@@ -49,6 +50,7 @@ import { Student, Teacher, Session, Contract, AppSection } from './types';
 const MainContent: React.FC = () => {
   const {
     isAuthenticated,
+    isAuthReady,
     activeTab,
     selectedStudentId,
     setSelectedStudentId,
@@ -87,14 +89,6 @@ const MainContent: React.FC = () => {
 
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [editProfileTargetUser, setEditProfileTargetUser] = useState<any>(null);
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsInitialLoading(false);
-    }, 550);
-    return () => clearTimeout(timer);
-  }, []);
 
   // Global keyboard shortcut for Ctrl+K search
   useEffect(() => {
@@ -161,8 +155,8 @@ const MainContent: React.FC = () => {
     setIsEditProfileOpen(true);
   };
 
-  if (isInitialLoading) {
-    return <AppLoader message="The Way Training Center" subMessage="جاري تهيئة المنظومة ولوحة التحكم..." />;
+  if (!isAuthReady) {
+    return <AppLoader message="The Way Training Center" subMessage="جاري استعادة جلستك تلقائياً..." />;
   }
 
   if (!isAuthenticated) {
@@ -178,16 +172,15 @@ const MainContent: React.FC = () => {
   const currentTeacherForEdit = teachers.find(t => t.id === selectedTeacherId);
 
   return (
-    <div className="flex h-screen bg-[#F4F7FB] dark:bg-[#0B1120] font-sans antialiased text-slate-900 dark:text-slate-100 overflow-hidden transition-colors relative" dir="rtl">
-      {/* Subtle Ambient Radial Lighting for Premium Feel */}
-      <div className="fixed top-0 right-1/3 w-[500px] h-[500px] bg-blue-400/5 dark:bg-blue-500/5 rounded-full blur-[140px] pointer-events-none" />
-      <div className="fixed bottom-0 left-1/4 w-[600px] h-[600px] bg-amber-400/5 dark:bg-amber-500/5 rounded-full blur-[160px] pointer-events-none" />
-
+    <div className="flex h-dvh w-full max-w-full app-canvas font-sans antialiased text-slate-900 dark:text-slate-100 overflow-hidden transition-colors relative" dir="rtl">
       {/* Sidebar Navigation */}
       <Sidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden relative z-10">
+      <div className="flex-1 flex flex-col w-full h-full overflow-hidden relative z-10 min-w-0">
+        {/* Top Broadcast Announcements & Alerts Bar */}
+        <AnnouncementsBar />
+
         {/* Top Header */}
         <Header
           onOpenSearch={() => setIsGlobalSearchOpen(true)}
@@ -199,7 +192,7 @@ const MainContent: React.FC = () => {
         />
 
         {/* Dynamic Page Views Container */}
-        <main className="flex-1 overflow-y-auto p-3 sm:p-5 lg:p-7 space-y-6 scrollbar-thin">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden p-2.5 sm:p-5 lg:p-6 space-y-5 sm:space-y-6 scrollbar-thin">
           {/* Detailed Student View */}
           {selectedStudentId ? (
             <StudentDetailView

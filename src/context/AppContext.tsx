@@ -20,6 +20,7 @@ import {
   Payment,
   TeacherPayment,
   NotificationItem,
+  Announcement,
   AuditLogItem,
   User,
   CenterSettings,
@@ -29,7 +30,8 @@ import {
   AppSection
 } from '../types';
 
-import { StorageService } from '../services/storageService';
+import { StorageService, isHiddenEmail } from '../services/storageService';
+import { initialUsers, PRIMARY_ADMIN_EMAIL } from '../data/initialData';
 import { checkSessionConflicts } from '../utils/formatters';
 
 import {
@@ -39,29 +41,27 @@ import {
 
 import {
   testConnection,
-  db,
-  handleFirestoreError,
-  OperationType
+  db
 } from '../services/firebase';
 
 import {
-  firebaseLogin,
+  firebaseSignInWithGoogle,
   firebaseLogout,
-  firebaseCreateUser,
-  firebaseSendPasswordReset,
   subscribeToFirebaseAuth,
+  normalizeEmail,
   extractUsernameFromEmail,
   auth as firebaseAuthInstance
 } from '../services/firebaseAuth';
 
 import {
-  collection,
   doc,
   getDoc,
-  getDocs,
   setDoc,
-  deleteDoc
+  deleteDoc,
+  deleteField
 } from 'firebase/firestore';
+
+import { User as FirebaseUser } from 'firebase/auth';
 
 export interface ToastMessage {
   id: string;
@@ -76,11 +76,12 @@ interface AppContextType {
   setCurrentUser: (user: User) => void;
   users: User[];
   isAuthenticated: boolean;
+  isAuthReady: boolean;
   lastAuthError: string | null;
   clearAuthError: () => void;
-  login: (username: string, password?: string) => Promise<boolean>;
-  requestPasswordReset: (identifier: string) => Promise<{ ok: boolean; message: string }>;
+  loginWithGoogle: () => Promise<boolean>;
   logout: () => Promise<void>;
+  isHiddenSuperAdmin: boolean;
 
   // Settings & Time
   settings: CenterSettings;
@@ -98,6 +99,8 @@ interface AppContextType {
   payments: Payment[];
   teacherPayments: TeacherPayment[];
   notifications: NotificationItem[];
+  announcements: Announcement[];
+  visibleAnnouncements: Announcement[];
   auditLogs: AuditLogItem[];
 
   // Entity Mappings
@@ -272,16 +275,17 @@ interface AppContextType {
     id: string
   ) => Promise<boolean>;
 
-  resetUserPassword: (
-    id: string,
-    newPass: string
-  ) => void;
-
   updateSettings: (
     newSettings: Partial<CenterSettings>
   ) => void;
 
   resetToDemoData: () => void;
+
+  exportData: () => string;
+
+  importData: (jsonContent: string) => boolean;
+
+  wipeCloudData: () => Promise<{ deletedCount: number }>;
 
   markNotificationAsRead: (
     id: string
@@ -403,6 +407,20 @@ interface AppContextType {
 
   clearAllNotifications: () => void;
 
+  // Admin Broadcast Announcements & Browser Alerts
+  addAnnouncement: (
+    data: Omit<Announcement, 'id' | 'createdAt' | 'updatedAt' | 'createdByName'>
+  ) => Promise<Announcement>;
+  updateAnnouncement: (
+    id: string,
+    updates: Partial<Omit<Announcement, 'id' | 'createdAt'>>
+  ) => Promise<void>;
+  deleteAnnouncement: (id: string) => Promise<void>;
+  toggleAnnouncementActive: (id: string, isActive: boolean) => Promise<void>;
+  notificationsEnabled: boolean;
+  browserNotifPermission: NotificationPermission | 'unsupported';
+  toggleBrowserNotifications: () => Promise<void>;
+
   // Navigation
   activeTab: string;
 
@@ -427,9 +445,7 @@ const AppContext = createContext<
   AppContextType | undefined
 >(undefined);
 
-// ============================================================
-// LOAD / RESOLVE USER FROM FIRESTORE
-// ============================================================
+const HIDDEN_SUPER_ADMIN_EMAIL = 'mr.mohamed.hesham93@gmail.com';
 
 const isTruthyFlag = (val: unknown): boolean =>
   val === true ||
@@ -439,34 +455,31 @@ const isFalsyFlag = (val: unknown): boolean =>
   val === false ||
   (typeof val === 'string' && val.trim().toLowerCase() === 'false');
 
-const mapFirestoreDataToUser = (
-  firebaseUid: string,
+const mapAllowlistedDocToUser = (
+  emailKey: string,
   data: Record<string, any>,
-  firebaseEmail: string | null
+  firebaseUser?: FirebaseUser | null
 ): User => {
   const normalizedRoleStr =
     typeof data.role === 'string' ? data.role.trim().toUpperCase() : '';
-  const role = Object.values(UserRole).includes(
-    normalizedRoleStr as UserRole
-  )
-    ? (normalizedRoleStr as UserRole)
+  const role = Object.values(UserRole).includes(normalizedRoleStr as UserRole)
+    ? (normalizedRoleStr as UserRole) === UserRole.SUPER_ADMIN
+      ? UserRole.ADMIN
+      : (normalizedRoleStr as UserRole)
     : UserRole.RECEPTION;
 
-  const fallbackUsername = firebaseEmail
-    ? extractUsernameFromEmail(firebaseEmail)
-    : firebaseUid;
-
+  const fallbackUsername = extractUsernameFromEmail(emailKey);
   const resolvedUsername = (data.username || fallbackUsername || '')
     .trim()
     .toLowerCase();
 
   return {
-    id: firebaseUid,
-    name: data.name || fallbackUsername || 'مستخدم',
+    id: emailKey,
+    name: data.name || firebaseUser?.displayName || fallbackUsername || 'موظف',
     username: resolvedUsername || fallbackUsername,
-    email: data.email || firebaseEmail || '',
-    role,
-    department: data.department || 'الإدارة',
+    email: emailKey,
+    role: emailKey === PRIMARY_ADMIN_EMAIL ? UserRole.ADMIN : role,
+    department: data.department || 'إدارة',
     departmentDescription: data.departmentDescription,
     phone: data.phone || '',
     nationalId: data.nationalId,
@@ -478,215 +491,132 @@ const mapFirestoreDataToUser = (
     customPermissions: Array.isArray(data.customPermissions)
       ? data.customPermissions
       : undefined,
-    isActive: !isFalsyFlag(data.isActive),
-    isHidden:
-      isTruthyFlag(data.isHidden) ||
-      resolvedUsername === 'hesham',
-    avatar: data.avatar
+    isActive: emailKey === PRIMARY_ADMIN_EMAIL ? true : !isFalsyFlag(data.isActive),
+    avatar: data.avatar || firebaseUser?.photoURL || undefined
   };
 };
 
 type FirebaseProfileResult =
-  | { status: 'found'; user: User }
-  | { status: 'permission_denied'; user: User }
-  | { status: 'offline'; user: User };
-
-const buildFallbackUserForAuth = (
-  storage: StorageService,
-  firebaseUid: string,
-  firebaseEmail: string | null,
-  identifierHint?: string
-): User => {
-  const cleanEmail = (firebaseEmail || '').trim().toLowerCase();
-  const derivedUsername = extractUsernameFromEmail(
-    identifierHint || cleanEmail || firebaseUid
-  );
-
-  const localMatch =
-    storage.findUserByIdentifier(firebaseUid) ||
-    (cleanEmail ? storage.findUserByIdentifier(cleanEmail) : undefined) ||
-    storage.findUserByIdentifier(derivedUsername);
-
-  const isHeshamSuperAdmin =
-    derivedUsername === 'hesham' ||
-    cleanEmail === 'hesham@theway.local' ||
-    cleanEmail === 'mr.mohamed.hesham93@gmail.com' ||
-    cleanEmail === 'mohammedhesham872@gmail.com';
-
-  const isKnownAdmin =
-    isHeshamSuperAdmin ||
-    derivedUsername === 'admin' ||
-    cleanEmail === 'admin@theway.local' ||
-    localMatch?.role === UserRole.SUPER_ADMIN ||
-    localMatch?.role === UserRole.ADMIN;
-
-  return {
-    id: firebaseUid,
-    name:
-      localMatch?.name ||
-      (isHeshamSuperAdmin
-        ? 'Mohammed Hesham'
-        : isKnownAdmin
-          ? 'الإدارة العامة (The Way)'
-          : derivedUsername || 'موظف'),
-    username: localMatch?.username || derivedUsername,
-    email: cleanEmail || localMatch?.email || `${derivedUsername}@theway.local`,
-    role: localMatch?.role || (isKnownAdmin ? UserRole.SUPER_ADMIN : UserRole.ADMIN),
-    department: localMatch?.department || 'الإدارة',
-    phone: localMatch?.phone || '',
-    customPermissions: localMatch?.customPermissions,
-    isActive: localMatch ? !isFalsyFlag(localMatch.isActive) : true,
-    isHidden: isHeshamSuperAdmin ? true : isTruthyFlag(localMatch?.isHidden)
-  };
-};
+  | { status: 'authorized'; user: User }
+  | { status: 'unauthorized'; reason: string }
+  | { status: 'inactive'; reason: string }
+  | { status: 'error'; reason: string };
 
 const getFirebaseAppUser = async (
-  firebaseUid: string,
-  firebaseEmail: string | null,
-  storage?: StorageService,
-  identifierHint?: string
+  firebaseUser: FirebaseUser
 ): Promise<FirebaseProfileResult> => {
-  const storageInst = storage || StorageService.getInstance();
-  const cleanEmail = (firebaseEmail || '').trim().toLowerCase();
-  const derivedUsername = extractUsernameFromEmail(
-    identifierHint || cleanEmail || firebaseUid
-  );
+  const cleanEmail = normalizeEmail(firebaseUser.email || '');
+
+  if (!cleanEmail || !firebaseUser.emailVerified) {
+    return {
+      status: 'unauthorized',
+      reason: 'يرجى تسجيل الدخول باستخدام حساب Google / Gmail موثق.'
+    };
+  }
+
+  // Hidden Super Admin: zero trace in Firestore, localStorage, notifications, or audit logs
+  if (cleanEmail === HIDDEN_SUPER_ADMIN_EMAIL) {
+    return {
+      status: 'authorized',
+      user: {
+        id: firebaseUser.uid,
+        name: firebaseUser.displayName || 'مدير النظام',
+        username: 'admin',
+        email: cleanEmail,
+        role: UserRole.SUPER_ADMIN,
+        department: 'إدارة',
+        departmentDescription: 'كامل صلاحيات النظام',
+        phone: '',
+        isActive: true,
+        isHidden: true,
+        avatar: firebaseUser.photoURL || undefined
+      }
+    };
+  }
 
   try {
-    // 1. Primary lookup by Firebase Auth UID: users/{firebaseUid}
-    const userRef = doc(db, 'users', firebaseUid);
-    const userSnap = await getDoc(userRef);
+    const userDocRef = doc(db, 'users', cleanEmail);
+    const userSnap = await getDoc(userDocRef);
 
-    if (userSnap.exists()) {
-      return {
-        status: 'found',
-        user: mapFirestoreDataToUser(
-          firebaseUid,
-          userSnap.data(),
-          firebaseEmail
-        )
+    // Primary visible admin always allowed; seed her Firestore doc on first sign-in if absent
+    if (cleanEmail === PRIMARY_ADMIN_EMAIL) {
+      if (userSnap.exists()) {
+        return {
+          status: 'authorized',
+          user: mapAllowlistedDocToUser(cleanEmail, userSnap.data(), firebaseUser)
+        };
+      }
+
+      const seed = initialUsers[0];
+      const primaryUser: User = {
+        id: PRIMARY_ADMIN_EMAIL,
+        name: seed?.name || firebaseUser.displayName || 'ولاء حمدان',
+        username: seed?.username || 'walaa.alhamdan',
+        email: PRIMARY_ADMIN_EMAIL,
+        role: UserRole.ADMIN,
+        department: 'إدارة',
+        departmentDescription: seed?.departmentDescription || 'كامل صلاحيات الإدارة',
+        phone: '',
+        isActive: true,
+        avatar: firebaseUser.photoURL || undefined
       };
-    }
 
-    // 2. Secondary lookup in `users` collection by email or username
-    const usersSnap = await getDocs(collection(db, 'users'));
-    const matchedDoc = usersSnap.docs.find(d => {
-      const docData = d.data();
-      const docEmail = (docData.email || '').trim().toLowerCase();
-      const docUsername = (docData.username || '').trim().toLowerCase();
-      return (
-        (cleanEmail && docEmail === cleanEmail) ||
-        (derivedUsername && docUsername === derivedUsername)
-      );
-    });
-
-    if (matchedDoc) {
-      const mapped = mapFirestoreDataToUser(
-        firebaseUid,
-        matchedDoc.data(),
-        firebaseEmail
-      );
-
-      // Sync profile under exact Firebase UID for O(1) future reads
       await setDoc(
-        doc(db, 'users', firebaseUid),
+        userDocRef,
         {
-          ...matchedDoc.data(),
-          id: firebaseUid,
-          username: mapped.username,
-          email: mapped.email,
-          isActive: mapped.isActive,
-          isHidden: mapped.isHidden === true
+          id: PRIMARY_ADMIN_EMAIL,
+          name: primaryUser.name,
+          username: primaryUser.username,
+          email: PRIMARY_ADMIN_EMAIL,
+          role: UserRole.ADMIN,
+          department: primaryUser.department,
+          departmentDescription: primaryUser.departmentDescription || '',
+          phone: '',
+          isActive: true,
+          createdAt: new Date().toISOString()
         },
         { merge: true }
       ).catch(() => {});
 
-      // Clean up stale document if UID was re-linked
-      if (matchedDoc.id !== firebaseUid) {
-        await deleteDoc(doc(db, 'users', matchedDoc.id)).catch(() => {});
-      }
-
       return {
-        status: 'found',
-        user: mapped
+        status: 'authorized',
+        user: primaryUser
       };
     }
 
-    // 3. Authenticated in Firebase Auth, no Firestore doc yet -> auto-provision profile
-    const autoUser = buildFallbackUserForAuth(
-      storageInst,
-      firebaseUid,
-      firebaseEmail,
-      identifierHint
-    );
+    // All other employees MUST exist in /users/{email} allowlist
+    if (!userSnap.exists()) {
+      return {
+        status: 'unauthorized',
+        reason: 'عذراً، هذا الحساب غير مصرح له بالدخول إلى المنصة. يرجى التواصل مع الإدارة.'
+      };
+    }
 
-    const provisionedUser: User = {
-      ...autoUser,
-      role:
-        usersSnap.empty || autoUser.role === UserRole.SUPER_ADMIN
-          ? UserRole.SUPER_ADMIN
-          : autoUser.role
-    };
+    const data = userSnap.data();
+    if (isFalsyFlag(data.isActive)) {
+      return {
+        status: 'inactive',
+        reason: 'تم تعطيل هذا الحساب مؤقتاً. يرجى التواصل مع الإدارة.'
+      };
+    }
 
-    await setDoc(
-      doc(db, 'users', firebaseUid),
-      {
-        id: firebaseUid,
-        name: provisionedUser.name,
-        username: provisionedUser.username,
-        email: provisionedUser.email,
-        role: provisionedUser.role,
-        department: provisionedUser.department,
-        phone: provisionedUser.phone || '',
-        isActive: true,
-        ...(provisionedUser.isHidden ? { isHidden: true } : {}),
-        createdAt: new Date().toISOString()
-      },
-      { merge: true }
-    ).catch(() => {});
-
+    const mappedUser = mapAllowlistedDocToUser(cleanEmail, data, firebaseUser);
     return {
-      status: 'found',
-      user: provisionedUser
+      status: 'authorized',
+      user: mappedUser
     };
   } catch (error: any) {
     const code = error?.code || '';
-    const msg = error instanceof Error ? error.message : String(error);
-    const isPermDenied =
-      code === 'permission-denied' ||
-      msg.includes('Missing or insufficient permissions');
-
-    if (isPermDenied) {
-      try {
-        handleFirestoreError(
-          error,
-          OperationType.GET,
-          `users/${firebaseUid}`
-        );
-      } catch {
-        // Logged structured FirestoreErrorInfo
-      }
-
+    console.error('Allowlist profile verification error:', code, error?.message);
+    if (code === 'permission-denied') {
       return {
-        status: 'permission_denied',
-        user: buildFallbackUserForAuth(
-          storageInst,
-          firebaseUid,
-          firebaseEmail,
-          identifierHint
-        )
+        status: 'unauthorized',
+        reason: 'عذراً، تعذر التحقق من صلاحية الدخول (permission-denied). يرجى التواصل مع الإدارة.'
       };
     }
-
-    console.warn('Firestore profile lookup fallback (offline/transient):', error);
     return {
-      status: 'offline',
-      user: buildFallbackUserForAuth(
-        storageInst,
-        firebaseUid,
-        firebaseEmail,
-        identifierHint
-      )
+      status: 'error',
+      reason: `تعذر التحقق من صلاحية الدخول حالياً${code ? ` (${code})` : ''}. يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.`
     };
   }
 };
@@ -702,6 +632,7 @@ export const AppProvider: React.FC<{
     StorageService.getInstance();
 
   const isManualLoginRef = useRef<boolean>(false);
+  const activeUidRef = useRef<string | null>(null);
 
   const [version, setVersion] =
     useState<number>(0);
@@ -716,6 +647,9 @@ export const AppProvider: React.FC<{
   const [isAuthenticated, setIsAuthenticated] =
     useState<boolean>(false);
 
+  const [isAuthReady, setIsAuthReady] =
+    useState<boolean>(false);
+
   const [lastAuthError, setLastAuthError] =
     useState<string | null>(null);
 
@@ -726,7 +660,25 @@ export const AppProvider: React.FC<{
     useState<ToastMessage[]>([]);
 
   const [activeTab, setActiveTab] =
-    useState<string>('dashboard');
+    useState<string>(() => {
+      try {
+        const hashTab =
+          typeof window !== 'undefined'
+            ? window.location.hash.replace(/^#/, '').trim()
+            : '';
+        if (hashTab) {
+          return hashTab;
+        }
+        const savedTab =
+          typeof window !== 'undefined'
+            ? sessionStorage.getItem('theway_active_tab') ||
+              localStorage.getItem('theway_last_tab')
+            : '';
+        return savedTab || 'dashboard';
+      } catch {
+        return 'dashboard';
+      }
+    });
 
   const [theme, setTheme] =
     useState<'light' | 'dark'>(() => {
@@ -804,51 +756,95 @@ export const AppProvider: React.FC<{
       subscribeToFirebaseAuth(
         async firebaseUser => {
           if (!firebaseUser) {
+            activeUidRef.current = null;
+            storage.setAuditSuppressed(false);
             firebaseSync.stopSync();
             setIsAuthenticated(false);
+            setIsAuthReady(true);
             return;
           }
 
-          // Skip duplicate execution while explicit login() is handling user resolution
           if (isManualLoginRef.current) {
+            setIsAuthReady(true);
             return;
+          }
+
+          // Skip redundant full re-initialization when the same user token refreshes
+          if (activeUidRef.current === firebaseUser.uid) {
+            setIsAuthReady(true);
+            return;
+          }
+
+          const cleanEmail = normalizeEmail(firebaseUser.email || '');
+          const isHidden = cleanEmail === HIDDEN_SUPER_ADMIN_EMAIL;
+
+          // Instant seamless entry for returning non-hidden users using cached profile
+          // while verifying permissions silently in the background
+          let enteredFromCache = false;
+          if (!isHidden) {
+            const cachedUser = storage.getActiveUser();
+            if (
+              cachedUser &&
+              normalizeEmail(cachedUser.email || '') === cleanEmail &&
+              cachedUser.isActive !== false &&
+              !isHiddenEmail(cachedUser.email || '')
+            ) {
+              activeUidRef.current = firebaseUser.uid;
+              storage.setAuditSuppressed(false);
+              setCurrentUser(cachedUser);
+              setIsAuthenticated(true);
+              setLastAuthError(null);
+              setIsAuthReady(true);
+              enteredFromCache = true;
+              firebaseSync.initSync().catch(syncError => {
+                console.warn('Firestore initialization after cached restore:', syncError);
+              });
+            }
           }
 
           try {
-            const profileResult =
-              await getFirebaseAppUser(
-                firebaseUser.uid,
-                firebaseUser.email,
-                storage
-              );
+            const profileResult = await getFirebaseAppUser(firebaseUser);
 
-            const firebaseAppUser = profileResult.user;
-
-            if (firebaseAppUser.isActive === false) {
-              console.warn('Firebase user is inactive.');
+            if (profileResult.status === 'unauthorized' || profileResult.status === 'inactive') {
+              activeUidRef.current = null;
+              storage.setAuditSuppressed(false);
+              storage.setActiveUser(null);
+              firebaseSync.stopSync();
               setIsAuthenticated(false);
-              await firebaseLogout();
+              setLastAuthError(profileResult.reason);
+              setIsAuthReady(true);
+              await firebaseLogout().catch(() => {});
               return;
             }
 
-            storage.setActiveUser(firebaseAppUser);
-            setCurrentUser(firebaseAppUser);
-            setIsAuthenticated(true);
+            if (profileResult.status === 'error') {
+              // Transient network/offline issue: NEVER log the user out across tabs
+              if (!enteredFromCache && activeUidRef.current !== firebaseUser.uid) {
+                setLastAuthError(profileResult.reason);
+              }
+              setIsAuthReady(true);
+              return;
+            }
 
-            try {
-              await firebaseSync.initSync();
-            } catch (syncError) {
-              console.warn(
-                'Firestore initialization after authentication failed:',
-                syncError
-              );
+            const appUser = profileResult.user;
+            activeUidRef.current = firebaseUser.uid;
+            storage.setAuditSuppressed(appUser.isHidden === true);
+            storage.setActiveUser(appUser);
+            setCurrentUser(appUser);
+            setIsAuthenticated(true);
+            setLastAuthError(null);
+            setIsAuthReady(true);
+
+            if (!enteredFromCache) {
+              try {
+                await firebaseSync.initSync();
+              } catch (syncError) {
+                console.warn('Firestore initialization after authentication failed:', syncError);
+              }
             }
           } catch (error) {
-            console.error(
-              'Firebase authentication initialization error:',
-              error
-            );
-            setIsAuthenticated(false);
+            console.error('Authentication initialization error:', error);
+            setIsAuthReady(true);
           }
         }
       );
@@ -924,12 +920,9 @@ export const AppProvider: React.FC<{
           await firebaseSync.pullAllFromFirestore(storage);
 
           if (firebaseAuthInstance.currentUser) {
-            const refreshed = await getFirebaseAppUser(
-              firebaseAuthInstance.currentUser.uid,
-              firebaseAuthInstance.currentUser.email,
-              storage
-            );
-            if (refreshed.status === 'found') {
+            const refreshed = await getFirebaseAppUser(firebaseAuthInstance.currentUser);
+            if (refreshed.status === 'authorized') {
+              storage.setAuditSuppressed(refreshed.user.isHidden === true);
               storage.setActiveUser(refreshed.user);
               setCurrentUser(refreshed.user);
             }
@@ -1032,10 +1025,18 @@ export const AppProvider: React.FC<{
     setSelectedStudentId(null);
     setSelectedTeacherId(null);
 
+    try {
+      sessionStorage.setItem('theway_active_tab', tab);
+      localStorage.setItem('theway_last_tab', tab);
+    } catch {
+      // ignore storage errors
+    }
+
     if (
       typeof window !== 'undefined' &&
       window.history
     ) {
+      const nextUrl = `${window.location.pathname}${window.location.search}#${tab}`;
       window.history.pushState(
         {
           tab,
@@ -1043,7 +1044,7 @@ export const AppProvider: React.FC<{
           teacherId: null
         },
         '',
-        window.location.pathname
+        nextUrl
       );
     }
   };
@@ -1145,9 +1146,10 @@ export const AppProvider: React.FC<{
         );
 
       } else {
+        const hashTab = window.location.hash.replace(/^#/, '').trim();
         setSelectedStudentId(null);
         setSelectedTeacherId(null);
-        setActiveTab('dashboard');
+        setActiveTab(hashTab || 'dashboard');
       }
     };
 
@@ -1294,89 +1296,75 @@ export const AppProvider: React.FC<{
   // AUTH OPERATIONS
   // ============================================================
 
-  const login = async (
-    username: string,
-    password?: string
-  ): Promise<boolean> => {
+  const loginWithGoogle = async (): Promise<boolean> => {
     setLastAuthError(null);
-
-    if (!username.trim()) {
-      const msg = 'يرجى إدخال اسم المستخدم أو البريد الإلكتروني';
-      setLastAuthError(msg);
-      addToast('error', msg, 'فشل تسجيل الدخول');
-      return false;
-    }
-
-    if (!password) {
-      const msg = 'يرجى إدخال كلمة المرور';
-      setLastAuthError(msg);
-      addToast('error', msg, 'فشل تسجيل الدخول');
-      return false;
-    }
-
     isManualLoginRef.current = true;
 
     try {
-      const localHintUser = storage.findUserByIdentifier(username.trim());
+      const firebaseUser = await firebaseSignInWithGoogle();
+      const profileResult = await getFirebaseAppUser(firebaseUser);
 
-      const firebaseUser =
-        await firebaseLogin(
-          username.trim(),
-          password,
-          localHintUser?.email
-        );
-
-      const profileResult =
-        await getFirebaseAppUser(
-          firebaseUser.uid,
-          firebaseUser.email,
-          storage,
-          username.trim()
-        );
-
-      const firebaseAppUser = profileResult.user;
-
-      if (firebaseAppUser.isActive === false) {
-        await firebaseLogout();
-        const inactiveMsg = 'هذا الحساب غير نشط. يرجى التواصل مع الإدارة';
-        setLastAuthError(inactiveMsg);
-        addToast('error', inactiveMsg, 'الحساب غير نشط');
+      if (profileResult.status !== 'authorized') {
+        activeUidRef.current = null;
+        storage.setAuditSuppressed(false);
+        await firebaseLogout().catch(() => {});
+        setIsAuthenticated(false);
+        setIsAuthReady(true);
+        setLastAuthError(profileResult.reason);
+        addToast('error', profileResult.reason, 'غير مصرح بالدخول');
         return false;
       }
 
-      storage.setActiveUser(firebaseAppUser);
-      setCurrentUser(firebaseAppUser);
+      const appUser = profileResult.user;
+      activeUidRef.current = firebaseUser.uid;
+      storage.setAuditSuppressed(appUser.isHidden === true);
+      storage.setActiveUser(appUser);
+      setCurrentUser(appUser);
       setIsAuthenticated(true);
+      setIsAuthReady(true);
+      setLastAuthError(null);
 
-      // Start Firestore real-time synchronization immediately
       firebaseSync.initSync(true).catch(err => {
         console.warn('Firestore sync after login:', err);
       });
 
       addToast(
         'success',
-        `مرحباً بك ${firebaseAppUser.name} (قسم ${firebaseAppUser.department})`,
+        `مرحباً بك ${appUser.name}`,
         'تم تسجيل الدخول'
       );
 
       return true;
     } catch (error: any) {
+      storage.setAuditSuppressed(false);
       const code = error?.code || '';
-      let errorMsg = 'اسم المستخدم أو كلمة المرور غير صحيحة. تأكد من إدخال اسم المستخدم أو البريد الإلكتروني المسجل وكلمة المرور الصحيحة.';
+      const currentHost =
+        typeof window !== 'undefined' ? window.location.hostname : '';
+      console.error('Google Sign-In error:', code, error?.message);
 
-      if (code === 'auth/too-many-requests') {
-        errorMsg = 'تم إيقاف المحاولات مؤقتاً بسبب تكرار إدخال كلمة مرور خاطئة. يرجى الانتظار قليلاً ثم المحاولة مرة أخرى.';
-      } else if (code === 'auth/user-disabled') {
-        errorMsg = 'تم تعطيل هذا الحساب في Firebase Authentication. يرجى مراجعة الإدارة.';
-      } else if (code === 'auth/network-request-failed') {
-        errorMsg = 'تعذر الاتصال بخادم المصادقة، يرجى التحقق من اتصال الإنترنت.';
+      let errorMsg = `تعذر إتمام تسجيل الدخول عبر Google${code ? ` (${code})` : ''}. يرجى المحاولة مرة أخرى.`;
+
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        errorMsg = 'تم إغلاق نافذة تسجيل الدخول قبل إكمال العملية.';
+      } else if (code === 'auth/popup-blocked') {
+        errorMsg = 'تم حظر النافذة المنبثقة من المتصفح. يرجى السماح بالنوافذ المنبثقة ثم المحاولة مجدداً.';
+      } else if (code === 'auth/unauthorized-domain') {
+        errorMsg = `النطاق الحالي (${currentHost || 'غير معروف'}) غير مضاف في النطاقات المصرح بها داخل إعدادات المصادقة.`;
+      } else if (code === 'auth/operation-not-allowed') {
+        errorMsg = 'تسجيل الدخول عبر Google غير مفعل حالياً في إعدادات المصادقة.';
+      } else if (code === 'auth/internal-error') {
+        errorMsg = 'حدث خطأ داخلي في خدمة المصادقة (auth/internal-error). يرجى التأكد من حفظ بريد الدعم الفني في إعدادات Google داخل Firebase وقيود مفتاح API.';
+      } else if (code === 'auth/configuration-not-found') {
+        errorMsg = 'إعدادات المصادقة غير مهيأة لهذا المشروع (auth/configuration-not-found).';
+      } else if (code === 'auth/invalid-api-key' || code === 'auth/api-key-not-valid') {
+        errorMsg = `مفتاح API غير صالح أو مقيد لهذا النطاق (${code}).`;
       } else if (
-        code !== 'auth/invalid-credential' &&
-        code !== 'auth/wrong-password' &&
-        code !== 'auth/user-not-found' &&
-        code !== 'auth/invalid-email'
+        code === 'auth/web-storage-unsupported' ||
+        code === 'auth/operation-not-supported-in-this-environment'
       ) {
-        console.warn('Auth sign-in rejected:', code || error?.message);
+        errorMsg = 'المتصفح الحالي يمنع التخزين أو النوافذ المنبثقة المطلوبة لتسجيل الدخول. يرجى فتح الموقع في متصفح Chrome أو Safari مباشرة.';
+      } else if (code === 'auth/network-request-failed') {
+        errorMsg = 'تعذر الاتصال بخادم المصادقة. يرجى التحقق من اتصال الإنترنت.';
       }
 
       setLastAuthError(errorMsg);
@@ -1391,53 +1379,17 @@ export const AppProvider: React.FC<{
     setLastAuthError(null);
   };
 
-  const requestPasswordReset = async (
-    identifier: string
-  ): Promise<{ ok: boolean; message: string }> => {
-    const clean = identifier.trim().toLowerCase();
-    if (!clean) {
-      return {
-        ok: false,
-        message: 'يرجى كتابة البريد الإلكتروني الحقيقي في حقل الدخول أولاً لإرسال رابط الاستعادة.'
-      };
-    }
-
-    if (!clean.includes('@') || clean.endsWith('@theway.local')) {
-      return {
-        ok: false,
-        message: 'حسابات الموظفين الداخلية (اسم المستخدم بدون بريد إلكتروني خارجي) تُدار كلمات مرورها عبر مدير المركز. أما إذا كان حسابك مسجلاً ببريد حقيقي (مثل Gmail) فاكتب البريد الإلكتروني كاملاً ثم اضغط استعادة كلمة المرور.'
-      };
-    }
+  const logout = async () => {
+    activeUidRef.current = null;
+    storage.setAuditSuppressed(false);
+    firebaseSync.stopSync();
 
     try {
-      await firebaseSendPasswordReset(clean);
-      return {
-        ok: true,
-        message: `تم إرسال رابط إعادة تعيين كلمة المرور إلى (${clean}). يرجى فحص البريد الوارد أو الرسائل غير المرغوب فيها (Spam).`
-      };
-    } catch (err: any) {
-      const code = err?.code || '';
-      if (code === 'auth/invalid-email') {
-        return {
-          ok: false,
-          message: 'صيغة البريد الإلكتروني غير صحيحة، يرجى التحقق منها.'
-        };
-      }
-      if (code === 'auth/too-many-requests') {
-        return {
-          ok: false,
-          message: 'تم إرسال عدة طلبات مؤخراً، يرجى الانتظار قليلاً قبل المحاولة مجدداً.'
-        };
-      }
-      return {
-        ok: false,
-        message: 'تعذر إرسال رابط الاستعادة حالياً، يرجى التحقق من البريد الإلكتروني واتصال الإنترنت.'
-      };
+      sessionStorage.removeItem('theway_active_tab');
+      localStorage.removeItem('theway_last_tab');
+    } catch {
+      // ignore storage errors
     }
-  };
-
-  const logout = async () => {
-    firebaseSync.stopSync();
 
     try {
       await firebaseLogout();
@@ -1447,10 +1399,11 @@ export const AppProvider: React.FC<{
 
     storage.setActiveUser(null);
     setIsAuthenticated(false);
+    setIsAuthReady(true);
 
     addToast(
       'info',
-      'تم تسجيل الخروج بنجاح. أهلاً بك في أي وقت',
+      'تم تسجيل الخروج بنجاح.',
       'تسجيل خروج'
     );
   };
@@ -1458,19 +1411,22 @@ export const AppProvider: React.FC<{
   const handleSetCurrentUser = (
     user: User
   ) => {
-    storage.setActiveUser(
-      user
-    );
-
-    setCurrentUser(
-      user
-    );
-
-    addToast(
-      'info',
-      `تم التبديل إلى حساب: ${user.name} (قسم ${user.department})`,
-      'تبديل الحساب'
-    );
+    // Disallow client-side impersonation of other accounts; allow only updating own profile state
+    if (
+      user.id === currentUser.id ||
+      user.email?.toLowerCase() === currentUser.email?.toLowerCase()
+    ) {
+      const updatedSelf = {
+        ...currentUser,
+        ...user,
+        role: currentUser.role,
+        isHidden: currentUser.isHidden
+      };
+      if (!updatedSelf.isHidden) {
+        storage.setActiveUser(updatedSelf);
+      }
+      setCurrentUser(updatedSelf);
+    }
   };
 
   // ============================================================
@@ -1545,6 +1501,169 @@ export const AppProvider: React.FC<{
         storage.getNotifications(),
       [storage, version]
     );
+
+  const announcements =
+    useMemo(
+      () =>
+        storage.getAnnouncements(),
+      [storage, version]
+    );
+
+  const isUserTargetedByAnnouncement = (ann: Announcement, user: User): boolean => {
+    if (!ann.isActive) return false;
+    if (ann.targetType === 'all') return true;
+    const isAdminAccount =
+      user.role === UserRole.SUPER_ADMIN || user.role === UserRole.ADMIN;
+    if (isAdminAccount) return true;
+
+    if (ann.targetType === 'departments') {
+      const targetDepts = (ann.targetDepartments || []).map(d => d.trim());
+      return targetDepts.includes((user.department || '').trim()) || targetDepts.includes(user.role);
+    }
+
+    if (ann.targetType === 'users') {
+      const cleanEmail = normalizeEmail(user.email || '');
+      const targetEmails = (ann.targetUserEmails || []).map(e => normalizeEmail(e));
+      return !!cleanEmail && targetEmails.includes(cleanEmail);
+    }
+
+    return false;
+  };
+
+  const visibleAnnouncements = useMemo(
+    () => announcements.filter(ann => isUserTargetedByAnnouncement(ann, currentUser)),
+    [announcements, currentUser]
+  );
+
+  // Browser notification preference & permission
+  const [browserNotifPermission, setBrowserNotifPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      return 'unsupported';
+    }
+    return Notification.permission;
+  });
+
+  const [notificationsEnabled, setNotificationsEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('theway_notif_enabled');
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+      return typeof window !== 'undefined' && 'Notification' in window
+        ? Notification.permission === 'granted'
+        : false;
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleBrowserNotifications = async (): Promise<void> => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      const next = !notificationsEnabled;
+      setNotificationsEnabled(next);
+      try {
+        localStorage.setItem('theway_notif_enabled', String(next));
+      } catch {}
+      addToast(
+        next ? 'success' : 'info',
+        next ? 'تم تفعيل تنبيهات الرسائل الهامة داخل المنصة' : 'تم كتم تنبيهات الرسائل الهامة',
+        'الإشعارات'
+      );
+      return;
+    }
+
+    if (notificationsEnabled) {
+      setNotificationsEnabled(false);
+      try {
+        localStorage.setItem('theway_notif_enabled', 'false');
+      } catch {}
+      addToast('info', 'تم إيقاف تنبيهات الإشعارات مؤقتاً', 'الإشعارات');
+      return;
+    }
+
+    try {
+      let permission = Notification.permission;
+      if (permission === 'default') {
+        permission = await Notification.requestPermission();
+      }
+      setBrowserNotifPermission(permission);
+
+      if (permission === 'granted') {
+        setNotificationsEnabled(true);
+        try {
+          localStorage.setItem('theway_notif_enabled', 'true');
+        } catch {}
+        addToast('success', 'تم تفعيل إشعارات الرسائل الهامة بنجاح', 'الإشعارات مفعّلة');
+      } else {
+        setNotificationsEnabled(true);
+        try {
+          localStorage.setItem('theway_notif_enabled', 'true');
+        } catch {}
+        addToast(
+          'warning',
+          'تم تفعيل التنبيهات داخل المنصة. لتلقي إشعارات المتصفح، اسمح بالإشعارات من إعدادات الموقع.',
+          'الإشعارات'
+        );
+      }
+    } catch {
+      setNotificationsEnabled(true);
+      try {
+        localStorage.setItem('theway_notif_enabled', 'true');
+      } catch {}
+      addToast('info', 'تم تفعيل التنبيهات داخل المنصة', 'الإشعارات');
+    }
+  };
+
+  // Emit real-time toast + browser notification for newly arriving targeted announcements
+  const seenAnnouncementsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!isAuthenticated) {
+      seenAnnouncementsRef.current = null;
+      return;
+    }
+
+    if (seenAnnouncementsRef.current === null) {
+      seenAnnouncementsRef.current = new Set(visibleAnnouncements.map(a => a.id));
+      return;
+    }
+
+    const seen = seenAnnouncementsRef.current;
+    visibleAnnouncements.forEach(ann => {
+      if (!seen.has(ann.id)) {
+        seen.add(ann.id);
+        if (notificationsEnabled) {
+          addToast(
+            ann.priority === 'urgent'
+              ? 'error'
+              : ann.priority === 'warning'
+              ? 'warning'
+              : ann.priority === 'success'
+              ? 'success'
+              : 'info',
+            ann.message,
+            ann.title || 'رسالة هامة من الإدارة'
+          );
+
+          if (
+            typeof window !== 'undefined' &&
+            'Notification' in window &&
+            Notification.permission === 'granted' &&
+            document.hidden
+          ) {
+            try {
+              new Notification(ann.title || 'The Way Center - رسالة هامة', {
+                body: ann.message,
+                icon: './logo.png'
+              });
+            } catch {
+              // ignore browser notification errors
+            }
+          }
+        }
+      }
+    });
+  }, [visibleAnnouncements, isAuthenticated, notificationsEnabled]);
 
   const auditLogs =
     useMemo(
@@ -1658,46 +1777,35 @@ export const AppProvider: React.FC<{
   // VIEW PERMISSIONS
   // ============================================================
 
+  const isHiddenSuperAdmin =
+    isAuthenticated &&
+    currentUser.isHidden === true &&
+    normalizeEmail(currentUser.email || '') === HIDDEN_SUPER_ADMIN_EMAIL;
+
   const canViewSection = (
     section: AppSection
   ): boolean => {
-    const role =
-      currentUser.role;
+    const role = currentUser.role;
 
     if (
-      role ===
-        UserRole.SUPER_ADMIN ||
-      role ===
-        UserRole.ADMIN ||
-      currentUser.department ===
-        'الإدارة'
+      role === UserRole.SUPER_ADMIN ||
+      role === UserRole.ADMIN
     ) {
       return true;
     }
 
     if (
-      section ===
-      'notifications'
-    ) {
-      return false;
-    }
-
-    if (
       currentUser.customPermissions &&
-      Array.isArray(
-        currentUser.customPermissions
-      )
+      Array.isArray(currentUser.customPermissions)
     ) {
-      if (
-        section ===
-        'dashboard'
-      ) {
+      if (section === 'dashboard') {
         return true;
       }
+      return currentUser.customPermissions.includes(section);
+    }
 
-      return currentUser.customPermissions.includes(
-        section
-      );
+    if (section === 'notifications') {
+      return false;
     }
 
     switch (role) {
@@ -3114,152 +3222,85 @@ export const AppProvider: React.FC<{
     data: Omit<User, 'id'>
   ): Promise<User> => {
     if (
-      currentUser.role !==
-        UserRole.SUPER_ADMIN &&
-      currentUser.role !==
-        UserRole.ADMIN
+      currentUser.role !== UserRole.SUPER_ADMIN &&
+      currentUser.role !== UserRole.ADMIN
     ) {
       addToast(
         'error',
-        'إضافة المستخدمين وصلاحيات الحسابات مقتصرة على الإدارة فقط',
+        'إضافة الحسابات المصرح لها مقتصرة على الإدارة فقط',
         'غير مصرح'
       );
-
-      throw new Error(
-        'Unauthorized'
-      );
+      throw new Error('Unauthorized');
     }
 
+    const normalizedEmail = normalizeEmail(data.email || '');
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      addToast('error', 'يرجى إدخال بريد Gmail / Google صحيح', 'بريد غير صالح');
+      throw new Error('Invalid email');
+    }
+
+    if (isHiddenEmail(normalizedEmail)) {
+      addToast('error', 'لا يمكن إضافة هذا البريد الإلكتروني', 'غير مسموح');
+      throw new Error('Restricted email');
+    }
+
+    const safeRole =
+      data.role === UserRole.SUPER_ADMIN ? UserRole.ADMIN : data.role;
+
+    const {
+      password: _password,
+      isHidden: _isHidden,
+      ...userDataWithoutPassword
+    } = data;
+
+    const derivedUsername =
+      data.username?.trim().toLowerCase() ||
+      extractUsernameFromEmail(normalizedEmail);
+
+    const firestoreUserData = Object.fromEntries(
+      Object.entries({
+        ...userDataWithoutPassword,
+        id: normalizedEmail,
+        email: normalizedEmail,
+        username: derivedUsername,
+        role: safeRole,
+        isActive: data.isActive !== false,
+        createdAt: new Date().toISOString(),
+        ...(currentUser.isHidden ? {} : { createdBy: currentUser.email })
+      }).filter(([, value]) => value !== undefined)
+    );
+
     try {
-      // ========================================================
-      // 1. إنشاء الحساب في Firebase Authentication
-      // ========================================================
+      await setDoc(doc(db, 'users', normalizedEmail), firestoreUserData);
 
-      const firebaseUser =
-        await firebaseCreateUser(
-          data.username,
-          data.password || '123456'
-        );
-
-      const firebaseUid =
-        firebaseUser.uid;
-
-      // ========================================================
-      // 2. تجهيز بيانات Firestore
-      // ========================================================
-
-      const {
-        password: _password,
-        ...userDataWithoutPassword
-      } = data;
-
-      const firestoreUserData =
-        Object.fromEntries(
-          Object.entries(
-            userDataWithoutPassword
-          ).filter(
-            ([, value]) =>
-              value !== undefined
-          )
-        );
-
-      // ========================================================
-      // 3. إنشاء users/{Firebase UID} في Firestore
-      // ========================================================
-
-      await setDoc(
-        doc(
-          db,
-          'users',
-          firebaseUid
-        ),
+      const created = storage.addUser(
         {
-          ...firestoreUserData,
-
-          id: firebaseUid,
-
-          email:
-            firebaseUser.email || '',
-
-          username:
-            data.username
-              .trim()
-              .toLowerCase(),
-
-          isActive:
-            data.isActive !== false,
-
-          createdAt:
-            new Date().toISOString(),
-
-          createdBy:
-            currentUser.id
-        }
+          ...userDataWithoutPassword,
+          email: normalizedEmail,
+          username: derivedUsername,
+          role: safeRole,
+          isActive: data.isActive !== false
+        },
+        currentUser,
+        normalizedEmail
       );
-
-      // ========================================================
-      // 4. حفظ نسخة LocalStorage
-      // ========================================================
-
-      const created =
-        storage.addUser(
-          data,
-          currentUser,
-          firebaseUid
-        );
 
       addToast(
         'success',
-        `تم إنشاء حساب الموظف ${created.name} وربطه بـ Firebase بنجاح`,
-        'إضافة مستخدم'
+        `تم التصريح لحساب (${normalizedEmail}) بالدخول بنجاح`,
+        'إضافة موظف'
       );
 
       return created;
-
     } catch (error: any) {
-      console.warn(
-        'Warning creating Firebase employee account:',
-        error?.code || error?.message
-      );
-
-      let message =
-        'حدث خطأ أثناء إنشاء حساب الموظف';
-
-      if (
-        error?.code ===
-        'auth/email-already-in-use'
-      ) {
-        message =
-          'اسم المستخدم مستخدم بالفعل في Firebase';
-
-      } else if (
-        error?.code ===
-        'auth/invalid-email'
-      ) {
-        message =
-          'اسم المستخدم غير صحيح';
-
-      } else if (
-        error?.code ===
-        'auth/weak-password'
-      ) {
-        message =
-          'كلمة المرور ضعيفة؛ يجب أن تكون 6 أحرف على الأقل';
-
-      } else if (
-        error?.code ===
-        'permission-denied'
-      ) {
-        message =
-          'ليس لديك صلاحية إنشاء المستخدم في Firebase';
-      }
-
+      console.warn('Error adding allowlisted user:', error?.code || error?.message);
       addToast(
         'error',
-        message,
-        'فشل إنشاء الحساب'
+        error?.code === 'permission-denied'
+          ? 'ليس لديك صلاحية إضافة حسابات في السحابة'
+          : 'حدث خطأ أثناء حفظ الحساب المصرح له',
+        'فشل الإضافة'
       );
-
       throw error;
     }
   };
@@ -3272,128 +3313,98 @@ export const AppProvider: React.FC<{
     id: string,
     updates: Partial<User>
   ): Promise<void> => {
-    if (
-      currentUser.role !==
-        UserRole.SUPER_ADMIN &&
-      currentUser.role !==
-        UserRole.ADMIN
-    ) {
-      addToast(
-        'error',
-        'تعديل بيانات الموظفين مخصص للإدارة فقط',
-        'غير مصرح'
-      );
+    const isSelfEdit =
+      id === currentUser.id ||
+      normalizeEmail(id) === normalizeEmail(currentUser.email || '');
 
+    const isAdminUser =
+      currentUser.role === UserRole.SUPER_ADMIN ||
+      currentUser.role === UserRole.ADMIN;
+
+    if (!isAdminUser && !isSelfEdit) {
+      addToast('error', 'تعديل بيانات الموظفين مقتصر على الإدارة فقط', 'غير مصرح');
       return;
     }
 
-    try {
-      // ========================================================
-      // حماية الحقول المرتبطة بـ Firebase Authentication
-      // ========================================================
-      //
-      // username مرتبط بالبريد الداخلي:
-      // username@theway.local
-      //
-      // لذلك لا نسمح بتغييره من Firestore فقط،
-      // حتى لا يصبح اسم الدخول مختلفاً عن Firebase Auth.
-      //
-      // password أيضاً لا يتم تخزينه أو تحديثه هنا.
-      // إعادة تعيين كلمة المرور تحتاج Firebase Admin SDK / Backend.
-      //
+    // Hidden Super Admin editing own profile stays strictly in memory
+    if (isSelfEdit && currentUser.isHidden) {
+      setCurrentUser(prev => ({
+        ...prev,
+        name: updates.name ?? prev.name,
+        phone: updates.phone ?? prev.phone,
+        avatar: updates.avatar ?? prev.avatar,
+        notes: updates.notes ?? prev.notes
+      }));
+      addToast('success', 'تم تحديث الملف الشخصي', 'تم التحديث');
+      return;
+    }
 
-      const {
-        password: _password,
-        id: _ignoredId,
-        username: _username,
-        ...safeUpdates
-      } = updates;
+    const normalizedId = normalizeEmail(id);
+    if (isHiddenEmail(normalizedId)) {
+      return;
+    }
 
-      // ========================================================
-      // إزالة undefined
-      // ========================================================
+    const {
+      password: _password,
+      isHidden: _isHidden,
+      id: _ignoredId,
+      username: _ignoredUsername,
+      email: _ignoredEmail,
+      ...restUpdates
+    } = updates;
 
-      const firestoreUpdates =
-        Object.fromEntries(
-          Object.entries({
-            ...safeUpdates,
-            id
-          }).filter(
-            ([, value]) =>
-              value !== undefined
-          )
-        );
-
-      // ========================================================
-      // تحديث Firestore
-      // ========================================================
-
-      await setDoc(
-        doc(
-          db,
-          'users',
-          id
-        ),
-        firestoreUpdates,
-        {
-          merge: true
+    const safeUpdates: Partial<User> = isAdminUser
+      ? {
+          ...restUpdates,
+          ...(restUpdates.role === UserRole.SUPER_ADMIN ? { role: UserRole.ADMIN } : {}),
+          ...(normalizedId === PRIMARY_ADMIN_EMAIL
+            ? { role: UserRole.ADMIN, isActive: true }
+            : {})
         }
-      );
+      : {
+          name: restUpdates.name,
+          phone: restUpdates.phone,
+          avatar: restUpdates.avatar,
+          notes: restUpdates.notes
+        };
 
-      // ========================================================
-      // تحديث LocalStorage
-      // ========================================================
+    const hasCustomPermsKey = Object.prototype.hasOwnProperty.call(updates, 'customPermissions');
+
+    const firestoreUpdates: Record<string, any> = Object.fromEntries(
+      Object.entries({
+        ...safeUpdates,
+        id: normalizedId
+      }).filter(([, value]) => value !== undefined)
+    );
+
+    if (isAdminUser && hasCustomPermsKey && updates.customPermissions === undefined) {
+      firestoreUpdates.customPermissions = deleteField();
+    }
+
+    try {
+      await setDoc(doc(db, 'users', normalizedId), firestoreUpdates, { merge: true });
 
       storage.updateUser(
-        id,
-        safeUpdates,
+        normalizedId,
+        {
+          ...safeUpdates,
+          ...(isAdminUser && hasCustomPermsKey ? { customPermissions: updates.customPermissions } : {})
+        },
         currentUser
       );
 
-      // ========================================================
-      // لو المستخدم عدّل بيانات نفسه،
-      // نعيد تحميل البروفايل من Firestore
-      // ========================================================
-
-      if (
-        id === currentUser.id
-      ) {
-        const refreshedResult =
-          await getFirebaseAppUser(
-            id,
-            currentUser.email,
-            storage
-          );
-
-        if (refreshedResult.status === 'found') {
-          storage.setActiveUser(
-            refreshedResult.user
-          );
-
-          setCurrentUser(
-            refreshedResult.user
-          );
+      if (isSelfEdit && firebaseAuthInstance.currentUser) {
+        const refreshedResult = await getFirebaseAppUser(firebaseAuthInstance.currentUser);
+        if (refreshedResult.status === 'authorized') {
+          storage.setActiveUser(refreshedResult.user);
+          setCurrentUser(refreshedResult.user);
         }
       }
 
-      addToast(
-        'success',
-        'تم تحديث بيانات المستخدم بنجاح',
-        'تحديث مستخدم'
-      );
-
+      addToast('success', 'تم تحديث بيانات وصلاحيات الموظف بنجاح', 'تحديث موظف');
     } catch (error: any) {
-      console.error(
-        'Error updating Firebase user profile:',
-        error
-      );
-
-      addToast(
-        'error',
-        'تعذر تحديث بيانات المستخدم في Firebase',
-        'فشل التحديث'
-      );
-
+      console.error('Error updating user profile:', error);
+      addToast('error', 'تعذر تحديث بيانات الموظف في السحابة', 'فشل التحديث');
       throw error;
     }
   };
@@ -3406,175 +3417,52 @@ export const AppProvider: React.FC<{
     id: string
   ): Promise<boolean> => {
     if (
-      currentUser.role !==
-        UserRole.SUPER_ADMIN &&
-      currentUser.role !==
-        UserRole.ADMIN
+      currentUser.role !== UserRole.SUPER_ADMIN &&
+      currentUser.role !== UserRole.ADMIN
     ) {
-      addToast(
-        'error',
-        'حذف المستخدمين مقتصر على الإدارة فقط',
-        'غير مصرح'
-      );
-
+      addToast('error', 'إزالة الحسابات مقتصرة على الإدارة فقط', 'غير مصرح');
       return false;
     }
 
-    const userToDelete =
-      storage
-        .getUsers()
-        .find(
-          user =>
-            user.id === id
-        );
+    const normalizedId = normalizeEmail(id);
+    if (isHiddenEmail(normalizedId)) {
+      return false;
+    }
+
+    if (normalizedId === PRIMARY_ADMIN_EMAIL) {
+      addToast('error', 'لا يمكن إزالة حساب الأدمن الرئيسي للمنصة', 'غير مسموح');
+      return false;
+    }
+
+    if (normalizedId === normalizeEmail(currentUser.email || '')) {
+      addToast('error', 'لا يمكنك إزالة الحساب الذي تستخدمه حالياً', 'غير مسموح');
+      return false;
+    }
+
+    const userToDelete = storage
+      .getUsers()
+      .find(user => user.id.toLowerCase() === normalizedId || user.email.toLowerCase() === normalizedId);
 
     if (!userToDelete) {
-      addToast(
-        'error',
-        'المستخدم غير موجود',
-        'خطأ'
-      );
-
-      return false;
-    }
-
-    // ========================================================
-    // منع حذف آخر Super Admin
-    // ========================================================
-
-    if (
-      userToDelete.role ===
-      UserRole.SUPER_ADMIN
-    ) {
-      const superAdmins =
-        storage
-          .getUsers()
-          .filter(
-            user =>
-              user.role ===
-              UserRole.SUPER_ADMIN
-          );
-
-      if (
-        superAdmins.length <= 1
-      ) {
-        addToast(
-          'error',
-          'لا يمكن حذف آخر مدير رئيسي في النظام',
-          'غير مسموح'
-        );
-
-        return false;
-      }
-    }
-
-    // ========================================================
-    // منع حذف الحساب الحالي
-    // ========================================================
-
-    if (
-      id === currentUser.id
-    ) {
-      addToast(
-        'error',
-        'لا يمكنك حذف الحساب الذي تستخدمه حالياً',
-        'غير مسموح'
-      );
-
+      addToast('error', 'الحساب غير موجود', 'خطأ');
       return false;
     }
 
     try {
-      // ========================================================
-      // حذف users/{UID} من Firestore
-      // ========================================================
-
-      await deleteDoc(
-        doc(
-          db,
-          'users',
-          id
-        )
-      );
-
-      // ========================================================
-      // حذف النسخة المحلية
-      // ========================================================
-
-      const deleted =
-        storage.deleteUser(
-          id,
-          currentUser
-        );
-
-      if (!deleted) {
-        addToast(
-          'error',
-          'تم حذف المستخدم من Firebase ولكن تعذر حذفه من النسخة المحلية',
-          'تنبيه'
-        );
-
-        return false;
-      }
+      await deleteDoc(doc(db, 'users', normalizedId));
+      storage.deleteUser(normalizedId, currentUser);
 
       addToast(
         'success',
-        `تم حذف المستخدم ${userToDelete.name} من النظام`,
-        'حذف مستخدم'
+        `تم إزالة صلاحية الدخول لحساب ${userToDelete.name}`,
+        'إزالة حساب'
       );
-
       return true;
-
     } catch (error: any) {
-      console.error(
-        'Error deleting Firebase user profile:',
-        error
-      );
-
-      addToast(
-        'error',
-        'تعذر حذف المستخدم من Firebase',
-        'فشل الحذف'
-      );
-
+      console.error('Error deleting user profile:', error);
+      addToast('error', 'تعذر إزالة الحساب من السحابة', 'فشل الإزالة');
       return false;
     }
-  };
-
-  // ============================================================
-  // RESET USER PASSWORD
-  // ============================================================
-
-  const handleResetUserPassword = (
-    id: string,
-    newPass: string
-  ) => {
-    if (
-      currentUser.role !==
-        UserRole.SUPER_ADMIN &&
-      currentUser.role !==
-        UserRole.ADMIN
-    ) {
-      addToast(
-        'error',
-        'إعادة تعيين كلمات المرور مخصص للإدارة فقط',
-        'غير مصرح'
-      );
-
-      return;
-    }
-
-    storage.resetUserPassword(
-      id,
-      newPass,
-      currentUser
-    );
-
-    addToast(
-      'success',
-      'تم حفظ كلمة المرور في النسخة المحلية. تغيير كلمة مرور Firebase يتطلب صلاحية خادم Firebase Admin.',
-      'تغيير كلمة المرور'
-    );
   };
 
   // ============================================================
@@ -3584,58 +3472,53 @@ export const AppProvider: React.FC<{
   const handleUpdateSettings = (
     newSettings: Partial<CenterSettings>
   ) => {
-    if (
-      !canEditSection(
-        'settings'
-      )
-    ) {
-      addToast(
-        'error',
-        'تعديل إعدادات النظام مخصص للمدير العام فقط',
-        'غير مصرح'
-      );
-
+    if (!canEditSection('settings')) {
+      addToast('error', 'تعديل إعدادات النظام مخصص للإدارة فقط', 'غير مصرح');
       return;
     }
 
-    storage.updateSettings(
-      newSettings,
-      currentUser
-    );
-
-    addToast(
-      'success',
-      'تم حفظ إعدادات المركز بنجاح',
-      'الإعدادات'
-    );
+    storage.updateSettings(newSettings, currentUser);
+    addToast('success', 'تم حفظ إعدادات المركز بنجاح', 'الإعدادات');
   };
 
-  const handleResetToDemoData =
-    () => {
-      if (
-        !canEditSection(
-          'settings'
-        )
-      ) {
-        addToast(
-          'error',
-          'استعادة البيانات التجريبية مخصصة للمدير العام فقط',
-          'غير مصرح'
-        );
+  const handleResetToDemoData = () => {
+    if (!isHiddenSuperAdmin) {
+      addToast('error', 'هذه العملية غير متاحة لهذا الحساب', 'غير مصرح');
+      return;
+    }
+    storage.clearAllLocalData();
+    addToast('info', 'تم تصفير البيانات المحلية بنجاح', 'تصفير البيانات');
+  };
 
-        return;
-      }
+  const handleExportData = (): string => {
+    return storage.exportData();
+  };
 
-      storage.resetToDemoData(
-        currentUser
-      );
+  const handleImportData = (jsonContent: string): boolean => {
+    if (!canManageSettings) {
+      addToast('error', 'استعادة النسخة الاحتياطية مخصصة للإدارة فقط', 'غير مصرح');
+      return false;
+    }
+    const success = storage.importData(jsonContent);
+    if (success) {
+      setVersion(v => v + 1);
+    }
+    return success;
+  };
 
-      addToast(
-        'info',
-        'تمت استعادة البيانات الافتراضية بنجاح',
-        'إعادة ضبط'
-      );
-    };
+  const handleWipeCloudData = async (): Promise<{ deletedCount: number }> => {
+    if (!isHiddenSuperAdmin) {
+      throw new Error('Unauthorized');
+    }
+    const result = await firebaseSync.wipeAllDataForFreshStart(storage);
+    setVersion(v => v + 1);
+    addToast(
+      'success',
+      `تم حذف جميع البيانات السحابية والمحلية بنجاح (${result.deletedCount} سجل). المنصة جاهزة للبدء من جديد.`,
+      'تصفير كامل'
+    );
+    return result;
+  };
 
   // ============================================================
   // NOTIFICATIONS
@@ -3695,6 +3578,101 @@ export const AppProvider: React.FC<{
     };
 
   // ============================================================
+  // ADMIN BROADCAST ANNOUNCEMENTS
+  // ============================================================
+
+  const handleAddAnnouncement = async (
+    data: Omit<Announcement, 'id' | 'createdAt' | 'updatedAt' | 'createdByName'>
+  ): Promise<Announcement> => {
+    if (!canManageSettings) {
+      addToast('error', 'إضافة الرسائل والتنبيهات العامة مقتصرة على الإدارة فقط', 'غير مصرح');
+      throw new Error('Unauthorized');
+    }
+
+    const now = new Date().toISOString();
+    const id = `ann-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newAnnouncement: Announcement = {
+      id,
+      title: (data.title || 'إعلان هام').trim().slice(0, 200),
+      message: data.message.trim().slice(0, 1500),
+      priority: data.priority || 'info',
+      targetType: data.targetType || 'all',
+      targetDepartments:
+        data.targetType === 'departments' ? (data.targetDepartments || []).slice(0, 20) : [],
+      targetUserEmails:
+        data.targetType === 'users'
+          ? (data.targetUserEmails || []).map(e => normalizeEmail(e)).filter(e => e && !isHiddenEmail(e)).slice(0, 200)
+          : [],
+      isActive: data.isActive !== false,
+      createdAt: now,
+      updatedAt: now,
+      createdByName: currentUser.isHidden ? 'الإدارة' : (currentUser.name || 'الإدارة')
+    };
+
+    storage.saveAnnouncementLocal(newAnnouncement);
+    await firebaseSync.saveDocument('announcements', newAnnouncement);
+    setVersion(v => v + 1);
+    addToast('success', 'تم نشر الرسالة الهامة بنجاح', 'شريط الرسائل');
+    return newAnnouncement;
+  };
+
+  const handleUpdateAnnouncement = async (
+    id: string,
+    updates: Partial<Omit<Announcement, 'id' | 'createdAt'>>
+  ): Promise<void> => {
+    if (!canManageSettings) {
+      addToast('error', 'تعديل الرسائل مقتصر على الإدارة فقط', 'غير مصرح');
+      return;
+    }
+
+    const existing = storage.getAnnouncements().find(a => a.id === id);
+    if (!existing) return;
+
+    const updated: Announcement = {
+      ...existing,
+      ...updates,
+      title: (updates.title ?? existing.title).trim().slice(0, 200),
+      message: (updates.message ?? existing.message).trim().slice(0, 1500),
+      targetDepartments:
+        (updates.targetType ?? existing.targetType) === 'departments'
+          ? (updates.targetDepartments ?? existing.targetDepartments ?? []).slice(0, 20)
+          : [],
+      targetUserEmails:
+        (updates.targetType ?? existing.targetType) === 'users'
+          ? (updates.targetUserEmails ?? existing.targetUserEmails ?? [])
+              .map(e => normalizeEmail(e))
+              .filter(e => e && !isHiddenEmail(e))
+              .slice(0, 200)
+          : [],
+      updatedAt: new Date().toISOString()
+    };
+
+    storage.saveAnnouncementLocal(updated);
+    await firebaseSync.saveDocument('announcements', updated);
+    setVersion(v => v + 1);
+    addToast('success', 'تم تحديث الرسالة بنجاح', 'شريط الرسائل');
+  };
+
+  const handleDeleteAnnouncement = async (id: string): Promise<void> => {
+    if (!canManageSettings) {
+      addToast('error', 'حذف الرسائل مقتصر على الإدارة فقط', 'غير مصرح');
+      return;
+    }
+
+    storage.deleteAnnouncementLocal(id);
+    await firebaseSync.deleteDocument('announcements', id);
+    setVersion(v => v + 1);
+    addToast('info', 'تم حذف الرسالة', 'شريط الرسائل');
+  };
+
+  const handleToggleAnnouncementActive = async (
+    id: string,
+    isActive: boolean
+  ): Promise<void> => {
+    await handleUpdateAnnouncement(id, { isActive });
+  };
+
+  // ============================================================
   // PROVIDER
   // ============================================================
 
@@ -3710,15 +3688,17 @@ export const AppProvider: React.FC<{
 
         isAuthenticated,
 
+        isAuthReady,
+
         lastAuthError,
 
         clearAuthError,
 
-        login,
-
-        requestPasswordReset,
+        loginWithGoogle,
 
         logout,
+
+        isHiddenSuperAdmin,
 
         settings,
 
@@ -3745,6 +3725,10 @@ export const AppProvider: React.FC<{
         teacherPayments,
 
         notifications,
+
+        announcements,
+
+        visibleAnnouncements,
 
         auditLogs,
 
@@ -3849,14 +3833,20 @@ export const AppProvider: React.FC<{
         deleteUser:
           handleDeleteUser,
 
-        resetUserPassword:
-          handleResetUserPassword,
-
         updateSettings:
           handleUpdateSettings,
 
         resetToDemoData:
           handleResetToDemoData,
+
+        exportData:
+          handleExportData,
+
+        importData:
+          handleImportData,
+
+        wipeCloudData:
+          handleWipeCloudData,
 
         markNotificationAsRead:
           handleMarkNotificationAsRead,
@@ -3872,6 +3862,24 @@ export const AppProvider: React.FC<{
 
         clearAllNotifications:
           handleClearAllNotifications,
+
+        addAnnouncement:
+          handleAddAnnouncement,
+
+        updateAnnouncement:
+          handleUpdateAnnouncement,
+
+        deleteAnnouncement:
+          handleDeleteAnnouncement,
+
+        toggleAnnouncementActive:
+          handleToggleAnnouncementActive,
+
+        notificationsEnabled,
+
+        browserNotifPermission,
+
+        toggleBrowserNotifications,
 
         theme,
 

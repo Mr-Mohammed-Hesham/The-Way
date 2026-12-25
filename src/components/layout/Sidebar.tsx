@@ -26,7 +26,6 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { AppSection } from '../../types';
-import { TheWayLogo } from '../common/TheWayLogo';
 import { InstallAppButton } from '../common/InstallAppPrompt';
 import { TeachingFilesButton } from '../common/TeachingFilesButton';
 import { ConfirmModal } from '../common/ConfirmModal';
@@ -173,32 +172,42 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
 
       {/* Main Responsive Sidebar */}
       <aside
-        className={`fixed inset-y-0 right-0 z-50 w-72 bg-[#0F172A] text-slate-100 flex flex-col border-l border-slate-800/90 shadow-2xl transition-transform duration-300 ease-in-out lg:static lg:inset-auto lg:h-full lg:shrink-0 lg:shadow-none lg:z-auto ${
-          isOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'
+        className={`fixed inset-y-0 right-0 z-50 h-dvh w-[min(18rem,85vw)] sidebar-vibrant text-slate-100 flex flex-col border-l border-sky-400/15 shadow-2xl shadow-blue-950/30 transition-transform duration-300 ease-in-out lg:relative lg:inset-auto lg:h-full lg:w-72 lg:shrink-0 lg:shadow-none lg:z-auto overflow-hidden ${
+          isOpen
+            ? 'translate-x-0 pointer-events-auto'
+            : 'translate-x-full pointer-events-none lg:translate-x-0 lg:pointer-events-auto'
         }`}
       >
-        {/* Brand Header with Custom Logo */}
-        <div className="p-4 sm:p-5 border-b border-slate-800/80 flex items-center justify-between bg-[#0B1120]">
-          <TheWayLogo variant="white" size="md" />
+        {/* Subtle ambient corner glow */}
+        <div className="pointer-events-none absolute -top-24 -right-16 w-56 h-56 rounded-full bg-sky-400/15 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-24 -left-16 w-56 h-56 rounded-full bg-amber-400/10 blur-3xl" />
 
+        {/* Mobile close header row (top logo removed per user request) */}
+        <div className="relative z-10 px-4 pt-3 pb-1 flex items-center justify-end lg:hidden">
           <button
             onClick={onClose}
-            className="lg:hidden p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            className="p-2 rounded-xl text-sky-200/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
             aria-label="إغلاق القائمة"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Current Active Employee Info Badge */}
-        <div className="mx-3.5 my-3 p-3 rounded-2xl bg-slate-900/90 border border-slate-800 text-xs shadow-inner">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-slate-400 font-medium">المستخدم الحالي:</span>
-            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-blue-500/20 text-blue-300 border border-blue-500/30">
-              قسم: {currentUser.department}
-            </span>
+        {/* Current Active Employee Card */}
+        <div className="relative z-10 mx-3.5 mt-2 lg:mt-4 mb-3 p-3.5 rounded-2xl bg-white/8 backdrop-blur-md border border-white/12 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0070CE] to-[#00A2F8] text-white font-black text-sm flex items-center justify-center shadow-md shadow-sky-500/25 shrink-0">
+                {currentUser.name.charAt(0)}
+              </div>
+              <div className="min-w-0">
+                <p className="text-white font-black text-xs truncate">{currentUser.name}</p>
+                <p className="text-[11px] text-sky-200/80 font-medium truncate">
+                  قسم {currentUser.department}
+                </p>
+              </div>
+            </div>
           </div>
-          <p className="text-white font-bold mt-1 text-xs truncate">{currentUser.name}</p>
         </div>
 
         {/* Navigation Items List */}
@@ -217,10 +226,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                     setActiveTab(item.id);
                     onClose();
                   }}
-                  className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all group ${
+                  className={`relative z-10 w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all group cursor-pointer ${
                     isActive
-                      ? 'bg-gradient-to-r from-blue-600 to-blue-700 text-white shadow-md shadow-blue-600/30 font-extrabold'
-                      : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                      ? 'bg-gradient-to-l from-[#0070CE] via-[#0284C7] to-[#0EA5E9] text-white shadow-lg shadow-sky-500/30 font-extrabold'
+                      : 'text-sky-100/85 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <div className="flex items-center gap-3">
@@ -229,8 +238,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
                         isActive
                           ? 'text-white'
                           : item.isLive
-                          ? 'text-emerald-400'
-                          : 'text-slate-400 group-hover:text-blue-400'
+                          ? 'text-emerald-300'
+                          : 'text-sky-300/75 group-hover:text-sky-200'
                       }`}
                     />
                     <span>{item.label}</span>
@@ -263,30 +272,30 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
         </nav>
 
         {/* Teaching Files Drive Quick Link (Teachers & Admin) */}
-        <div className="px-3 pt-2">
+        <div className="relative z-10 px-3 pt-2">
           <TeachingFilesButton variant="sidebar" user={currentUser} />
         </div>
 
         {/* Install App Sidebar Action */}
-        <div className="p-3 border-t border-slate-800/80 bg-[#0C1222]">
+        <div className="relative z-10 p-3 border-t border-white/10 bg-black/15">
           <InstallAppButton variant="sidebar" />
         </div>
 
         {/* Footer Summary / Quick Info, Refresh & Logout */}
-        <div className="p-3 border-t border-slate-800/80 bg-[#0B1120] text-[11px] text-slate-400 space-y-2">
+        <div className="relative z-10 p-3 border-t border-white/10 bg-black/25 text-[11px] text-sky-200/80 space-y-2">
           <button
             onClick={() => refreshPlatform()}
             disabled={isRefreshingPlatform}
-            className="flex items-center gap-2 text-xs text-amber-400 hover:text-amber-300 font-bold px-3 py-2 rounded-xl hover:bg-amber-950/30 transition-all cursor-pointer w-full justify-center border border-amber-800/40 select-none active:scale-95"
+            className="flex items-center gap-2 text-xs text-amber-300 hover:text-amber-200 font-bold px-3 py-2 rounded-xl hover:bg-amber-400/15 transition-all cursor-pointer w-full justify-center border border-amber-400/30 select-none active:scale-95"
             title="تحديث المنصة ومزامنة كافة البيانات السحابية فوراً"
           >
-            <RefreshCw className={`w-4 h-4 text-amber-400 ${isRefreshingPlatform ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 text-amber-300 ${isRefreshingPlatform ? 'animate-spin' : ''}`} />
             <span>{isRefreshingPlatform ? 'جاري تحديث المنصة...' : 'تحديث المنصة'}</span>
           </button>
 
           <button
             onClick={() => setIsLogoutModalOpen(true)}
-            className="flex items-center gap-2 text-xs text-rose-400 hover:text-rose-300 font-bold px-3 py-2 rounded-xl hover:bg-rose-950/40 transition-colors cursor-pointer w-full justify-center border border-rose-900/30"
+            className="flex items-center gap-2 text-xs text-rose-300 hover:text-rose-200 font-bold px-3 py-2 rounded-xl hover:bg-rose-500/20 transition-colors cursor-pointer w-full justify-center border border-rose-400/25"
           >
             <LogOut className="w-4 h-4" />
             <span>تسجيل الخروج</span>

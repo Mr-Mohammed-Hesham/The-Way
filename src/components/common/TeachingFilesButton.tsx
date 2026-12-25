@@ -53,22 +53,11 @@ export const TeachingFilesButton: React.FC<TeachingFilesButtonProps> = ({
     return null;
   }
 
-  const handleClick = (e: React.MouseEvent) => {
-    e.preventDefault();
-    try {
-      window.open(TEACHING_FILES_DRIVE_URL, '_blank', 'noopener,noreferrer');
-    } catch {
-      window.location.href = TEACHING_FILES_DRIVE_URL;
-    }
-  };
-
-  if (variant === 'sidebar') {
-    return (
+  return variant === 'sidebar' ? (
       <a
         href={TEACHING_FILES_DRIVE_URL}
         target="_blank"
         rel="noopener noreferrer"
-        onClick={handleClick}
         className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all group select-none text-emerald-200 bg-gradient-to-r from-emerald-950/70 via-teal-950/60 to-emerald-900/60 hover:from-emerald-900/90 hover:to-teal-800/90 border border-emerald-500/30 hover:border-emerald-400/60 shadow-sm shadow-emerald-950/40 hover:shadow-emerald-500/20 active:scale-[0.99] cursor-pointer ${className}`}
         title="فتح مجلد ملفات ومناهج التدريس على Google Drive"
       >
@@ -90,16 +79,11 @@ export const TeachingFilesButton: React.FC<TeachingFilesButtonProps> = ({
           <ExternalLink className="w-3.5 h-3.5 group-hover:-translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
         </div>
       </a>
-    );
-  }
-
-  if (variant === 'dashboard') {
-    return (
+    ) : variant === 'dashboard' ? (
       <a
         href={TEACHING_FILES_DRIVE_URL}
         target="_blank"
         rel="noopener noreferrer"
-        onClick={handleClick}
         className={`relative overflow-hidden group flex items-center justify-between p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-700 hover:from-emerald-500 hover:to-cyan-600 text-white shadow-lg shadow-emerald-700/20 hover:shadow-xl hover:shadow-emerald-600/30 border border-emerald-300/30 transition-all select-none active:scale-[0.99] cursor-pointer ${className}`}
         title="الانتقال إلى درايف ملفات التدريس"
       >
@@ -131,16 +115,11 @@ export const TeachingFilesButton: React.FC<TeachingFilesButtonProps> = ({
           <ExternalLink className="w-4 h-4 group-hover:-translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
         </div>
       </a>
-    );
-  }
-
-  // Default: Header button (Responsive, compact, prominent with Google Drive green/emerald brand color)
-  return (
+    ) : (
     <a
       href={TEACHING_FILES_DRIVE_URL}
       target="_blank"
       rel="noopener noreferrer"
-      onClick={handleClick}
       className={`flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-2xl text-xs font-black transition-all cursor-pointer select-none active:scale-95 shadow-xs bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-500 hover:to-teal-600 text-white border border-emerald-400/40 hover:border-emerald-300 shadow-emerald-600/20 hover:shadow-md hover:shadow-emerald-600/30 ${className}`}
       title="الانتقال إلى مجلد ملفات التدريس على Google Drive"
       aria-label="ملفات التدريس على Google Drive"

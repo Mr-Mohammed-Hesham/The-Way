@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Modal } from '../../common/Modal';
+import { ConfirmModal } from '../../common/ConfirmModal';
 import { useApp } from '../../../context/AppContext';
 import { Student, StudentStatus } from '../../../types';
 import { UAE_GRADES_BASE, TRACK_OPTIONS, formatUAEGrade } from '../../../utils/gradeConstants';
@@ -43,6 +44,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [isEditConfirmOpen, setIsEditConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -100,6 +102,15 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     e.preventDefault();
     if (!validate()) return;
 
+    if (studentToEdit) {
+      setIsEditConfirmOpen(true);
+      return;
+    }
+
+    executeSave();
+  };
+
+  const executeSave = () => {
     try {
       const parentName = formData.parentName.trim() || `ولي أمر (${formData.name})`;
       const parentPhone = formData.parentPhone.trim() || formData.phone.trim() || '+971 50 000 0000';
@@ -216,6 +227,7 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
     formData.grade.includes('ثاني عشر');
 
   return (
+    <>
     <Modal
       isOpen={isOpen}
       onClose={onClose}
@@ -580,5 +592,20 @@ export const StudentFormModal: React.FC<StudentFormModalProps> = ({
         </div>
       </form>
     </Modal>
+
+    <ConfirmModal
+      isOpen={isEditConfirmOpen}
+      onClose={() => setIsEditConfirmOpen(false)}
+      title="تأكيد تعديل بيانات الطالب"
+      message={`هل أنت متأكد من حفظ التعديلات على ملف الطالب «${formData.name.trim() || studentToEdit?.name || ''}»؟`}
+      confirmLabel="نعم، حفظ التعديلات"
+      cancelLabel="مراجعة"
+      type="warning"
+      onConfirm={() => {
+        setIsEditConfirmOpen(false);
+        executeSave();
+      }}
+    />
+    </>
   );
 };

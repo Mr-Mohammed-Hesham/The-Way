@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Modal } from '../../common/Modal';
+import { ConfirmModal } from '../../common/ConfirmModal';
 import { useApp } from '../../../context/AppContext';
 import { Teacher, TeacherStatus } from '../../../types';
 
@@ -28,6 +29,7 @@ export const TeacherFormModal: React.FC<TeacherFormModalProps> = ({
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [isEditConfirmOpen, setIsEditConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -69,6 +71,15 @@ export const TeacherFormModal: React.FC<TeacherFormModalProps> = ({
     e.preventDefault();
     if (!validate()) return;
 
+    if (teacherToEdit) {
+      setIsEditConfirmOpen(true);
+      return;
+    }
+
+    executeSave();
+  };
+
+  const executeSave = () => {
     try {
       const assignedSubjects = formData.subjectIds.length > 0
         ? formData.subjectIds
@@ -118,6 +129,7 @@ export const TeacherFormModal: React.FC<TeacherFormModalProps> = ({
   };
 
   return (
+    <>
     <Modal
       isOpen={isOpen}
       onClose={onClose}
@@ -276,5 +288,20 @@ export const TeacherFormModal: React.FC<TeacherFormModalProps> = ({
         </div>
       </form>
     </Modal>
+
+    <ConfirmModal
+      isOpen={isEditConfirmOpen}
+      onClose={() => setIsEditConfirmOpen(false)}
+      title="تأكيد تعديل بيانات المدرس"
+      message={`هل أنت متأكد من حفظ التعديلات على بيانات المدرس «${formData.name.trim() || teacherToEdit?.name || ''}»؟`}
+      confirmLabel="نعم، حفظ التعديلات"
+      cancelLabel="مراجعة"
+      type="warning"
+      onConfirm={() => {
+        setIsEditConfirmOpen(false);
+        executeSave();
+      }}
+    />
+    </>
   );
 };

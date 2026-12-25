@@ -25,6 +25,7 @@ export const RoomsView: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [roomToEdit, setRoomToEdit] = useState<Room | null>(null);
   const [roomToDelete, setRoomToDelete] = useState<Room | null>(null);
+  const [isEditConfirmOpen, setIsEditConfirmOpen] = useState(false);
 
   const [formData, setFormData] = useState({
     name: '',
@@ -66,10 +67,18 @@ export const RoomsView: React.FC = () => {
     if (!formData.name || formData.capacity <= 0) return;
 
     if (roomToEdit) {
-      updateRoom(roomToEdit.id, formData);
-    } else {
-      addRoom(formData);
+      setIsEditConfirmOpen(true);
+      return;
     }
+
+    addRoom(formData);
+    setIsModalOpen(false);
+  };
+
+  const executeEditRoom = () => {
+    if (!roomToEdit) return;
+    updateRoom(roomToEdit.id, formData);
+    setIsEditConfirmOpen(false);
     setIsModalOpen(false);
   };
 
@@ -328,6 +337,18 @@ export const RoomsView: React.FC = () => {
         confirmText="نعم، حذف القاعة"
         cancelText="إلغاء"
         variant="danger"
+      />
+
+      {/* Edit Confirmation Modal */}
+      <ConfirmModal
+        isOpen={isEditConfirmOpen}
+        onClose={() => setIsEditConfirmOpen(false)}
+        onConfirm={executeEditRoom}
+        title="تأكيد تعديل بيانات القاعة"
+        message={`هل أنت متأكد من حفظ التعديلات على القاعة «${formData.name || roomToEdit?.name || ''}»؟`}
+        confirmText="نعم، حفظ التعديلات"
+        cancelText="مراجعة"
+        variant="warning"
       />
     </div>
   );

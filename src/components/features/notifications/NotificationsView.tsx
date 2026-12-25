@@ -16,10 +16,13 @@ import {
   Calendar,
   BookOpen,
   Send,
-  X
+  X,
+  Megaphone
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { NotificationItem, UserRole } from '../../../types';
+import { AnnouncementsManagerModal } from './AnnouncementsManagerModal';
+import { ConfirmModal } from '../../common/ConfirmModal';
 
 export const NotificationsView: React.FC = () => {
   const {
@@ -38,6 +41,9 @@ export const NotificationsView: React.FC = () => {
   const [activeFilter, setActiveFilter] = useState<'all' | 'unread' | 'high' | 'contracts' | 'sessions' | 'payments'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isAnnouncementsModalOpen, setIsAnnouncementsModalOpen] = useState(false);
+  const [notifToDeleteId, setNotifToDeleteId] = useState<string | null>(null);
+  const [isClearAllConfirmOpen, setIsClearAllConfirmOpen] = useState(false);
 
   // New Notification Form State
   const [newTitle, setNewTitle] = useState('');
@@ -162,6 +168,14 @@ export const NotificationsView: React.FC = () => {
           {(currentUser.role === UserRole.SUPER_ADMIN || currentUser.role === UserRole.ADMIN) && (
             <>
               <button
+                onClick={() => setIsAnnouncementsModalOpen(true)}
+                className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-l from-[#004D99] to-[#0070CE] hover:opacity-95 text-white text-xs font-black rounded-2xl shadow-md shadow-blue-600/20 transition-all cursor-pointer"
+              >
+                <Megaphone className="w-4 h-4" />
+                <span>إدارة شريط الرسائل العلوي</span>
+              </button>
+
+              <button
                 onClick={() => setIsAddModalOpen(true)}
                 className="flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-black rounded-2xl shadow-md shadow-indigo-600/20 transition-all cursor-pointer"
               >
@@ -171,12 +185,8 @@ export const NotificationsView: React.FC = () => {
 
               {notifications.length > 0 && (
                 <button
-                  onClick={() => {
-                    if (window.confirm('هل أنت متأكد من تفريغ وحذف جميع الإشعارات؟')) {
-                      clearAllNotifications();
-                    }
-                  }}
-                  className="p-2 rounded-2xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+                  onClick={() => setIsClearAllConfirmOpen(true)}
+                  className="p-2 rounded-2xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
                   title="تفريغ كافة الإشعارات"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -315,7 +325,7 @@ export const NotificationsView: React.FC = () => {
                   )}
 
                   <button
-                    onClick={() => deleteNotification(item.id)}
+                    onClick={() => setNotifToDeleteId(item.id)}
                     className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-xl transition-colors cursor-pointer"
                     title="حذف الإشعار"
                   >
@@ -420,6 +430,40 @@ export const NotificationsView: React.FC = () => {
           </div>
         </div>
       )}
+      <AnnouncementsManagerModal
+        isOpen={isAnnouncementsModalOpen}
+        onClose={() => setIsAnnouncementsModalOpen(false)}
+      />
+
+      <ConfirmModal
+        isOpen={!!notifToDeleteId}
+        onClose={() => setNotifToDeleteId(null)}
+        title="تحذير: تأكيد حذف الإشعار"
+        message="هل أنت متأكد من حذف هذا الإشعار نهائياً من السجل؟"
+        confirmLabel="نعم، حذف"
+        cancelLabel="إلغاء"
+        type="danger"
+        onConfirm={() => {
+          if (notifToDeleteId) {
+            deleteNotification(notifToDeleteId);
+            setNotifToDeleteId(null);
+          }
+        }}
+      />
+
+      <ConfirmModal
+        isOpen={isClearAllConfirmOpen}
+        onClose={() => setIsClearAllConfirmOpen(false)}
+        title="تحذير: تفريغ جميع الإشعارات"
+        message="هل أنت متأكد من حذف وتفريغ جميع الإشعارات والتنبيهات نهائياً؟ لا يمكن التراجع عن هذا الإجراء."
+        confirmLabel="نعم، حذف الكل"
+        cancelLabel="إلغاء"
+        type="danger"
+        onConfirm={() => {
+          clearAllNotifications();
+          setIsClearAllConfirmOpen(false);
+        }}
+      />
     </div>
   );
 };

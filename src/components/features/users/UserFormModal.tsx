@@ -1,27 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import {
   X,
-  User as UserIcon,
-  Lock,
   Mail,
-  Phone,
   ShieldCheck,
-  Building2,
-  Check,
-  AlertCircle,
   Briefcase,
-  Eye,
-  EyeOff,
   DollarSign,
-  CreditCard,
-  Calendar,
-  FileText,
   Sliders,
   CheckSquare,
-  Square
+  Square,
+  CheckCircle2,
+  User as UserIcon,
+  Phone
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { User, UserRole, AppSection } from '../../../types';
+import { normalizeEmail, extractUsernameFromEmail } from '../../../services/firebaseAuth';
+import { PRIMARY_ADMIN_EMAIL } from '../../../data/initialData';
+import { ConfirmModal } from '../../common/ConfirmModal';
 
 interface UserFormModalProps {
   isOpen: boolean;
@@ -31,7 +26,7 @@ interface UserFormModalProps {
 
 const ALL_SYSTEM_SECTIONS: { id: AppSection; label: string; description: string; category: string }[] = [
   { id: 'dashboard', label: 'لوحة التحكم والمؤشرات', description: 'عرض الإحصائيات العامة ومؤشرات الأداء اليومية', category: 'الرئيسية' },
-  { id: 'live', label: 'شاشة السنتر المباشرة', description: 'متابعة القاعات والحصص الجارية الآن والاشغال', category: 'العمليات' },
+  { id: 'live', label: 'شاشة السنتر المباشرة', description: 'متابعة القاعات والحصص الجارية الآن والإشغال', category: 'العمليات' },
   { id: 'students', label: 'شؤون الطلاب', description: 'تسجيل وتعديل وأرشفة بيانات الطلاب وأولياء الأمور', category: 'الطلاب' },
   { id: 'contracts', label: 'العقود وباقات الحصص', description: 'إنشاء وتجديد العقود واشتراكات الطلاب', category: 'الطلاب' },
   { id: 'sessions', label: 'الحصص والجداول', description: 'جدولة الحصص الدراسية والمواعيد الأسبوعية', category: 'الأكاديميا' },
@@ -45,28 +40,61 @@ const ALL_SYSTEM_SECTIONS: { id: AppSection; label: string; description: string;
   { id: 'reports', label: 'التقارير والإحصائيات', description: 'التقارير المالية والأكاديمية المفصلة', category: 'المالية' },
   { id: 'notifications', label: 'التنبيهات والإشعارات', description: 'إشعارات العقود المنتهية والغياب', category: 'النظام' },
   { id: 'audit', label: 'سجل التعديلات والعمليات', description: 'تتبع كافة التغييرات التي يجريها الموظفون', category: 'الإدارة' },
-  { id: 'users', label: 'الموظفين وصلاحيات المستخدمين', description: 'إضافة موظفين وتخصيص صلاحيات الدخول', category: 'الإدارة' },
-  { id: 'settings', label: 'إعدادات المركز والسياسات', description: 'تعديل بيانات السنتر، الأسعار والسياسات العامة', category: 'الإدارة' }
+  { id: 'users', label: 'الموظفين وصلاحيات المستخدمين', description: 'إضافة إيميلات مصرح لها وتخصيص صلاحياتها', category: 'الإدارة' },
+  { id: 'settings', label: 'إعدادات المركز والسياسات', description: 'تعديل بيانات المركز والسياسات العامة', category: 'الإدارة' }
 ];
 
-const DEFAULT_DEPT_PERMISSIONS: Record<'إدارة' | 'ريسبشن' | 'سيلز' | 'مدرسين' | 'حسابات', AppSection[]> = {
+type DepartmentKey = 'إدارة' | 'ريسبشن' | 'سيلز' | 'مدرسين' | 'حسابات';
+
+export const DEFAULT_DEPT_PERMISSIONS: Record<DepartmentKey, AppSection[]> = {
   إدارة: [
     'dashboard', 'live', 'students', 'teachers', 'sessions', 'attendance', 'assignments',
     'contracts', 'payments', 'teacher_payments', 'rooms', 'subjects', 'reports',
     'notifications', 'audit', 'users', 'settings'
   ],
   ريسبشن: [
-    'dashboard', 'live', 'students', 'teachers', 'sessions', 'attendance', 'rooms', 'notifications'
+    'dashboard', 'live', 'students', 'teachers', 'sessions', 'attendance', 'rooms'
   ],
   سيلز: [
-    'dashboard', 'students', 'contracts', 'subjects', 'payments', 'notifications'
+    'dashboard', 'students', 'contracts', 'subjects'
   ],
   مدرسين: [
-    'dashboard', 'live', 'attendance', 'assignments', 'sessions', 'notifications'
+    'dashboard', 'live', 'attendance', 'assignments', 'sessions'
   ],
   حسابات: [
-    'dashboard', 'contracts', 'payments', 'teacher_payments', 'reports', 'notifications'
+    'dashboard', 'contracts', 'payments', 'teacher_payments', 'reports'
   ]
+};
+
+const DEPARTMENT_META: Record<
+  DepartmentKey,
+  { role: UserRole; title: string; desc: string }
+> = {
+  إدارة: {
+    role: UserRole.ADMIN,
+    title: 'إدارة (Admin)',
+    desc: 'صلاحيات كاملة للاطلاع والتعديل والإضافة والحذف وإدارة الحسابات المصرح لها'
+  },
+  ريسبشن: {
+    role: UserRole.RECEPTION,
+    title: 'ريسبشن واستقبال',
+    desc: 'تسجيل الطلاب، الحصص والجداول، مسح باركود الحضور، وتنظيم القاعات'
+  },
+  سيلز: {
+    role: UserRole.SALES,
+    title: 'سيلز ومبيعات',
+    desc: 'إدارة باقات الحصص والعقود والاشتراكات وتسجيل الطلاب الجدد'
+  },
+  مدرسين: {
+    role: UserRole.TEACHER,
+    title: 'مدرس',
+    desc: 'جدول الحصص، تسجيل الحضور، وتعيينات الطلاب'
+  },
+  حسابات: {
+    role: UserRole.ACCOUNTANT,
+    title: 'محاسب',
+    desc: 'سندات القبض، مستحقات المدرسين، العقود والتقارير المالية'
+  }
 };
 
 export const UserFormModal: React.FC<UserFormModalProps> = ({
@@ -74,143 +102,113 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   onClose,
   userToEdit
 }) => {
-  const { addUser, updateUser, teachers, addToast } = useApp();
+  const { addUser, updateUser, teachers } = useApp();
 
   const [name, setName] = useState('');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('123456');
-  const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [nationalId, setNationalId] = useState('');
-  const [salary, setSalary] = useState<string>('5000');
+  const [salary, setSalary] = useState<string>('');
   const [salaryType, setSalaryType] = useState<'monthly' | 'hourly' | 'per_session' | 'commission'>('monthly');
   const [joinedDate, setJoinedDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [notes, setNotes] = useState('');
-  const [department, setDepartment] = useState<'إدارة' | 'ريسبشن' | 'سيلز' | 'مدرسين' | 'حسابات'>('ريسبشن');
+  const [department, setDepartment] = useState<DepartmentKey>('ريسبشن');
+  const [permissionMode, setPermissionMode] = useState<'default' | 'manual'>('default');
+  const [customPermissions, setCustomPermissions] = useState<AppSection[]>(DEFAULT_DEPT_PERMISSIONS['ريسبشن']);
   const [teacherId, setTeacherId] = useState<string>('');
   const [isActive, setIsActive] = useState(true);
-  const [customPermissions, setCustomPermissions] = useState<AppSection[]>(DEFAULT_DEPT_PERMISSIONS['ريسبشن']);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [isEditConfirmOpen, setIsEditConfirmOpen] = useState(false);
+
+  const isPrimaryAdminEdit =
+    !!userToEdit && normalizeEmail(userToEdit.email) === PRIMARY_ADMIN_EMAIL;
 
   useEffect(() => {
     if (userToEdit) {
-      setName(userToEdit.name);
-      setUsername(userToEdit.username || userToEdit.email.split('@')[0]);
-      setPassword(userToEdit.password || '123');
+      const safeDept: DepartmentKey = (
+        userToEdit.department in DEFAULT_DEPT_PERMISSIONS
+          ? userToEdit.department
+          : 'ريسبشن'
+      ) as DepartmentKey;
+
+      setName(userToEdit.name || '');
       setEmail(userToEdit.email || '');
       setPhone(userToEdit.phone || '');
       setNationalId(userToEdit.nationalId || '');
-      setSalary(userToEdit.salary ? String(userToEdit.salary) : '5000');
-      setSalaryType(userToEdit.salaryType || 'monthly');
+      setSalary(userToEdit.salary ? String(userToEdit.salary) : '');
+      setSalaryType((userToEdit.salaryType as any) || 'monthly');
       setJoinedDate(userToEdit.joinedDate || new Date().toISOString().split('T')[0]);
       setNotes(userToEdit.notes || '');
-      setDepartment(userToEdit.department);
+      setDepartment(safeDept);
       setTeacherId(userToEdit.teacherId || '');
-      setIsActive(userToEdit.isActive);
-      setCustomPermissions(
-        userToEdit.customPermissions && userToEdit.customPermissions.length > 0
-          ? userToEdit.customPermissions
-          : DEFAULT_DEPT_PERMISSIONS[userToEdit.department] || DEFAULT_DEPT_PERMISSIONS['ريسبشن']
-      );
+      setIsActive(userToEdit.isActive !== false);
+
+      if (Array.isArray(userToEdit.customPermissions) && userToEdit.customPermissions.length > 0) {
+        setPermissionMode('manual');
+        setCustomPermissions(userToEdit.customPermissions);
+      } else {
+        setPermissionMode('default');
+        setCustomPermissions(DEFAULT_DEPT_PERMISSIONS[safeDept]);
+      }
     } else {
       setName('');
-      setUsername('');
-      setPassword('123456');
       setEmail('');
       setPhone('');
       setNationalId('');
-      setSalary('5000');
+      setSalary('');
       setSalaryType('monthly');
       setJoinedDate(new Date().toISOString().split('T')[0]);
       setNotes('');
       setDepartment('ريسبشن');
+      setPermissionMode('default');
+      setCustomPermissions(DEFAULT_DEPT_PERMISSIONS['ريسبشن']);
       setTeacherId('');
       setIsActive(true);
-      setCustomPermissions(DEFAULT_DEPT_PERMISSIONS['ريسبشن']);
     }
     setErrors({});
   }, [userToEdit, isOpen]);
 
   if (!isOpen) return null;
 
-  const departmentMeta: Record<
-    'إدارة' | 'ريسبشن' | 'سيلز' | 'مدرسين' | 'حسابات',
-    { role: UserRole; title: string; desc: string; color: string }
-  > = {
-    إدارة: {
-      role: UserRole.ADMIN,
-      title: 'إدارة السنتر والمدير العام',
-      desc: 'صلاحيات كاملة للاطلاع والتعديل والإضافة والحذف في كافة الأقسام والإعدادات والمستخدمين',
-      color: 'border-amber-500 bg-amber-500/10 text-amber-900 dark:text-amber-300'
-    },
-    ريسبشن: {
-      role: UserRole.RECEPTION,
-      title: 'الريسبشن والاستقبال',
-      desc: 'تسجيل الطلاب، الحصص والجداول، مسح باركود الـ QR، تسجيل الحضور، وتنظيم القاعات',
-      color: 'border-emerald-500 bg-emerald-500/10 text-emerald-900 dark:text-emerald-300'
-    },
-    سيلز: {
-      role: UserRole.SALES,
-      title: 'المبيعات والاشتراكات (Sales)',
-      desc: 'إدارة باقات الحصص والعقود والاشتراكات، تسجيل الطلاب الجدد، وإصدار سندات القبض',
-      color: 'border-blue-500 bg-blue-500/10 text-blue-900 dark:text-blue-300'
-    },
-    مدرسين: {
-      role: UserRole.TEACHER,
-      title: 'طاقم التدريس',
-      desc: 'الاطلاع على جدول الحصص الخاص بالمدرس، تسجيل حضور وغياب طلاب مجموعته',
-      color: 'border-purple-500 bg-purple-500/10 text-purple-900 dark:text-purple-300'
-    },
-    حسابات: {
-      role: UserRole.ACCOUNTANT,
-      title: 'المحاسبة والمالية',
-      desc: 'سندات القبض والتحصيل، مستحقات المدرسين، متابعة العقود والتقارير المالية',
-      color: 'border-cyan-500 bg-cyan-500/10 text-cyan-900 dark:text-cyan-300'
+  const handleDepartmentChange = (dept: DepartmentKey) => {
+    setDepartment(dept);
+    if (permissionMode === 'default') {
+      setCustomPermissions(DEFAULT_DEPT_PERMISSIONS[dept]);
     }
   };
 
-  const handleDepartmentChange = (dept: 'إدارة' | 'ريسبشن' | 'سيلز' | 'مدرسين' | 'حسابات') => {
-    setDepartment(dept);
-    setCustomPermissions(DEFAULT_DEPT_PERMISSIONS[dept]);
+  const handlePermissionModeChange = (mode: 'default' | 'manual') => {
+    setPermissionMode(mode);
+    if (mode === 'manual' && customPermissions.length === 0) {
+      setCustomPermissions(DEFAULT_DEPT_PERMISSIONS[department]);
+    }
+    if (mode === 'default') {
+      setCustomPermissions(DEFAULT_DEPT_PERMISSIONS[department]);
+    }
   };
 
   const togglePermission = (sectionId: AppSection) => {
-    setCustomPermissions(prev => {
-      if (prev.includes(sectionId)) {
-        return prev.filter(p => p !== sectionId);
-      } else {
-        return [...prev, sectionId];
-      }
-    });
-  };
-
-  const handleSelectAllPermissions = () => {
-    setCustomPermissions(ALL_SYSTEM_SECTIONS.map(s => s.id));
-  };
-
-  const handleDeselectAllPermissions = () => {
-    setCustomPermissions(['dashboard', 'notifications']);
-  };
-
-  const handleResetDeptPermissions = () => {
-    setCustomPermissions(DEFAULT_DEPT_PERMISSIONS[department]);
+    setCustomPermissions(prev =>
+      prev.includes(sectionId)
+        ? prev.filter(p => p !== sectionId)
+        : [...prev, sectionId]
+    );
   };
 
   const validate = () => {
     const errs: Record<string, string> = {};
-    if (!name.trim()) errs.name = 'يرجى إدخال اسم الموظف';
-    if (!username.trim()) {
-      errs.username = 'يرجى إدخال اسم المستخدم (للدخول)';
-    } else if (username.length < 3) {
-      errs.username = 'اسم المستخدم يجب أن يكون 3 أحرف على الأقل';
+    const cleanEmail = normalizeEmail(email);
+
+    if (!name.trim()) {
+      errs.name = 'يرجى إدخال اسم الموظف';
     }
-    if (!password.trim()) {
-      errs.password = 'يرجى إدخال كلمة المرور';
-    } else if (!userToEdit && password.trim().length < 6) {
-      errs.password = 'كلمة المرور يجب أن تكون 6 أحرف أو أرقام على الأقل (متطلب Firebase)';
+
+    if (!cleanEmail) {
+      errs.email = 'يرجى إدخال بريد Gmail / Google المصرح له';
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      errs.email = 'صيغة البريد الإلكتروني غير صحيحة';
     }
-    if (!phone.trim()) errs.phone = 'يرجى إدخال رقم الهاتف';
 
     setErrors(errs);
     return Object.keys(errs).length === 0;
@@ -220,89 +218,90 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
     e.preventDefault();
     if (!validate()) return;
 
-    const selectedMeta = departmentMeta[department];
-   const generatedEmail = `${username.trim().toLowerCase()}@theway.local`;
-    const numericSalary = salary ? parseFloat(salary) : 0;
+    if (userToEdit) {
+      setIsEditConfirmOpen(true);
+      return;
+    }
 
+    await executeSaveUser();
+  };
+
+  const executeSaveUser = async () => {
+    const cleanEmail = normalizeEmail(email);
+    const effectiveDept: DepartmentKey = isPrimaryAdminEdit ? 'إدارة' : department;
+    const selectedMeta = DEPARTMENT_META[effectiveDept];
+    const numericSalary = salary ? parseFloat(salary) : 0;
+    const finalCustomPermissions =
+      permissionMode === 'manual' && effectiveDept !== 'إدارة'
+        ? customPermissions
+        : undefined;
+
+    setIsSubmitting(true);
     try {
       if (userToEdit) {
         await updateUser(userToEdit.id, {
           name: name.trim(),
-          username: username.trim().toLowerCase(),
-          password: password.trim(),
-          email: generatedEmail,
           phone: phone.trim(),
           nationalId: nationalId.trim(),
           salary: numericSalary,
           salaryType,
           joinedDate,
           notes: notes.trim(),
-          department,
-          role: userToEdit.role === UserRole.SUPER_ADMIN ? UserRole.SUPER_ADMIN : selectedMeta.role,
+          department: effectiveDept,
+          role: isPrimaryAdminEdit ? UserRole.ADMIN : selectedMeta.role,
           departmentDescription: selectedMeta.desc,
-          teacherId: department === 'مدرسين' ? teacherId || undefined : undefined,
-          isActive,
-          customPermissions
-        });
-        addToast({
-          type: 'success',
-          title: 'تم حفظ وتحديث صلاحيات الموظف ✓',
-          message: `تم تحديث بيانات وصلاحيات ${name.trim()} (${customPermissions.length} قسم مصرح)`
+          teacherId: effectiveDept === 'مدرسين' ? teacherId || undefined : undefined,
+          isActive: isPrimaryAdminEdit ? true : isActive,
+          customPermissions: finalCustomPermissions
         });
       } else {
         await addUser({
           name: name.trim(),
-          username: username.trim().toLowerCase(),
-          password: password.trim(),
-          email: generatedEmail,
+          username: extractUsernameFromEmail(cleanEmail),
+          email: cleanEmail,
           phone: phone.trim(),
           nationalId: nationalId.trim(),
           salary: numericSalary,
           salaryType,
           joinedDate,
           notes: notes.trim(),
-          department,
+          department: effectiveDept,
           role: selectedMeta.role,
           departmentDescription: selectedMeta.desc,
-          teacherId:
-            department === 'مدرسين'
-              ? teacherId || undefined
-              : undefined,
+          teacherId: effectiveDept === 'مدرسين' ? teacherId || undefined : undefined,
           isActive,
-          customPermissions
-        });
-        addToast({
-          type: 'success',
-          title: 'تم إنشاء حساب الموظف بنجاح ✓',
-          message: `تم إضافة (${username.trim()}) في قسم (${department}) مع ${customPermissions.length} صلاحية مخصصة`
+          customPermissions: finalCustomPermissions
         });
       }
 
       onClose();
     } catch {
-      // Error toast is already displayed by AppContext
+      // Error feedback is already displayed via toast
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-[#FBF9F4] dark:bg-slate-900 w-full max-w-3xl rounded-3xl shadow-2xl border border-amber-500/20 dark:border-amber-500/20 overflow-hidden text-right animate-in fade-in zoom-in-95 duration-200 my-8">
-        {/* Header with Warm Gold Accents */}
+      <div className="bg-[#FBF9F4] dark:bg-slate-900 w-full max-w-3xl rounded-3xl shadow-2xl border border-amber-500/20 overflow-hidden text-right animate-in fade-in zoom-in-95 duration-200 my-8">
+        {/* Header */}
         <div className="px-6 py-5 bg-gradient-to-r from-slate-900 via-[#1E2538] to-slate-900 text-white flex items-center justify-between border-b border-amber-500/30">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-300">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="font-black text-base text-amber-100 flex items-center gap-2">
-                {userToEdit ? 'تعديل بيانات وتخصيص صلاحيات الموظف' : 'إنشاء موظف جديد وتحديد صلاحياته بدقة'}
+              <h3 className="font-black text-base text-amber-100">
+                {userToEdit ? 'تعديل صلاحيات وبيانات الحساب المصرح له' : 'تصريح حساب Gmail جديد'}
               </h3>
               <p className="text-xs text-slate-300">
-                إمكانية إضافة أو سحب أي صلاحية لأي قسم في النظام حسب رغبة الإدارة
+                تحديد البريد المسموح له بالدخول والدور الوظيفي والصلاحيات الافتراضية أو اليدوية
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
           >
@@ -310,24 +309,72 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           </button>
         </div>
 
-        {/* Form Body */}
+        {/* Form */}
         <form onSubmit={handleSubmit} className="p-6 space-y-6 max-h-[82vh] overflow-y-auto">
-          {/* Department / Specialty Preset */}
+          {/* Email & Name */}
+          <div className="p-4 rounded-2xl bg-white dark:bg-slate-800/90 border border-amber-500/20 space-y-4">
+            <h4 className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+              <Mail className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              <span>حساب Google / Gmail المصرح له بالدخول</span>
+            </h4>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  البريد الإلكتروني (Gmail): <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="email"
+                  dir="ltr"
+                  disabled={!!userToEdit}
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  placeholder="name@gmail.com"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-mono text-left text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 outline-none disabled:opacity-60 disabled:cursor-not-allowed"
+                />
+                {errors.email && (
+                  <p className="text-[11px] text-rose-500 font-semibold">{errors.email}</p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                  <UserIcon className="w-3.5 h-3.5 text-slate-400" />
+                  <span>اسم الموظف الكامل:</span>
+                  <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={e => setName(e.target.value)}
+                  placeholder="الاسم الكامل"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 outline-none"
+                />
+                {errors.name && (
+                  <p className="text-[11px] text-rose-500 font-semibold">{errors.name}</p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Role / Department Selection */}
           <div className="space-y-2.5">
             <label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
               <Briefcase className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-              <span>القسم الافتراضي / التخصص الوظيفي:</span>
+              <span>الدور الوظيفي / القسم:</span>
               <span className="text-rose-500">*</span>
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               {(['إدارة', 'ريسبشن', 'سيلز', 'مدرسين', 'حسابات'] as const).map(dept => {
                 const isSelected = department === dept;
+                const isDisabled = isPrimaryAdminEdit && dept !== 'إدارة';
                 return (
                   <button
                     key={dept}
                     type="button"
+                    disabled={isDisabled}
                     onClick={() => handleDepartmentChange(dept)}
-                    className={`p-3 rounded-2xl border text-center transition-all cursor-pointer ${
+                    className={`p-3 rounded-2xl border text-center transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                       isSelected
                         ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/40 ring-2 ring-amber-500/40 font-black text-amber-900 dark:text-amber-300 shadow-xs'
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold'
@@ -338,226 +385,189 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                 );
               })}
             </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {DEPARTMENT_META[department].desc}
+            </p>
           </div>
 
-          {/* Granular Permissions Customizer (الميزة المطلوبة: تخصيص صلاحيات كل موظف بالحذف والإضافة) */}
-          <div className="p-4.5 rounded-2xl bg-white dark:bg-slate-800/90 border border-amber-500/20 shadow-xs space-y-3.5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700 pb-3">
-              <div className="flex items-center gap-2">
-                <Sliders className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                <h4 className="text-xs font-black text-slate-900 dark:text-white">
-                  تخصيص صلاحيات الموظف (إضافة / حذف صلاحيات الدخول والأقسام):
-                </h4>
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-300/40">
-                  {customPermissions.length} من {ALL_SYSTEM_SECTIONS.length} صلاحية مفعلة
-                </span>
-              </div>
+          {/* Permission Mode Selector (Default vs Manual) */}
+          {department !== 'إدارة' ? (
+            <div className="p-4 rounded-2xl bg-white dark:bg-slate-800/90 border border-amber-500/20 shadow-xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Sliders className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <h4 className="text-xs font-black text-slate-900 dark:text-white">
+                    طريقة تحديد الصلاحيات:
+                  </h4>
+                </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleSelectAllPermissions}
-                  className="px-2.5 py-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg transition-colors cursor-pointer"
-                >
-                  منح الكل
-                </button>
-                <span className="text-slate-300 dark:text-slate-600">|</span>
-                <button
-                  type="button"
-                  onClick={handleDeselectAllPermissions}
-                  className="px-2.5 py-1 text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
-                >
-                  إلغاء الكل
-                </button>
-                <span className="text-slate-300 dark:text-slate-600">|</span>
-                <button
-                  type="button"
-                  onClick={handleResetDeptPermissions}
-                  className="px-2.5 py-1 text-[11px] font-bold text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/50 rounded-lg transition-colors cursor-pointer"
-                >
-                  استعادة افتراضي القسم
-                </button>
-              </div>
-            </div>
-
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              يمكنك النقر على أي صلاحية لتفعيلها للموظف أو إزالتها فوراً لمنعه من الاطلاع أو التعديل عليها:
-            </p>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
-              {ALL_SYSTEM_SECTIONS.map(sec => {
-                const isGranted = customPermissions.includes(sec.id);
-                return (
+                <div className="flex items-center gap-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
                   <button
-                    key={sec.id}
                     type="button"
-                    onClick={() => togglePermission(sec.id)}
-                    className={`p-2.5 rounded-xl border text-right transition-all flex items-start gap-2.5 cursor-pointer ${
-                      isGranted
-                        ? 'border-emerald-500/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-slate-900 dark:text-white'
-                        : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/40 dark:bg-slate-800/40 text-slate-400 dark:text-slate-500 hover:border-slate-300'
+                    onClick={() => handlePermissionModeChange('default')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      permissionMode === 'default'
+                        ? 'bg-white dark:bg-slate-700 text-amber-700 dark:text-amber-300 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                     }`}
                   >
-                    <div className="mt-0.5">
-                      {isGranted ? (
-                        <CheckSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      ) : (
-                        <Square className="w-4 h-4 text-slate-400 dark:text-slate-600 shrink-0" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className={`text-xs font-bold truncate ${isGranted ? 'text-slate-900 dark:text-slate-100' : 'text-slate-500 dark:text-slate-500'}`}>
-                          {sec.label}
-                        </span>
-                        <span className="text-[9px] px-1.5 py-0.2 rounded font-medium bg-slate-200/60 dark:bg-slate-700 text-slate-600 dark:text-slate-400 shrink-0">
-                          {sec.category}
-                        </span>
-                      </div>
-                      <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                        {sec.description}
-                      </p>
-                    </div>
+                    الصلاحيات الافتراضية للقسم
                   </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* User Credentials (Username & Password) */}
-          <div className="p-4 rounded-2xl bg-white dark:bg-slate-800/90 border border-amber-500/20 space-y-4">
-            <h4 className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-              <span>بيانات تسجيل الدخول (Username & Password)</span>
-            </h4>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Username */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  اسم المستخدم للدخول (Username): <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={username}
-                 onChange={e =>
-  setUsername(
-    e.target.value
-      .replace(/\s+/g, '')
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]/g, '')
-  )
-}
-                  placeholder="مثال: ahmed_reception أو mona"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-mono text-left text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 outline-none"
-                />
-                {errors.username && (
-                  <p className="text-[11px] text-rose-500 font-semibold">{errors.username}</p>
-                )}
-              </div>
-
-              {/* Password */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  كلمة المرور (Password): <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={e => setPassword(e.target.value)}
-                    placeholder="كلمة المرور"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-mono text-left text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 outline-none"
-                  />
                   <button
                     type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                    onClick={() => handlePermissionModeChange('manual')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      permissionMode === 'manual'
+                        ? 'bg-white dark:bg-slate-700 text-indigo-700 dark:text-indigo-300 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
                   >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    تحديد يدوي للصلاحيات
                   </button>
                 </div>
-                {errors.password && (
-                  <p className="text-[11px] text-rose-500 font-semibold">{errors.password}</p>
-                )}
               </div>
-            </div>
-          </div>
 
-          {/* Personal Info */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Full Name */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                اسم الموظف الكامل: <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={e => setName(e.target.value)}
-                placeholder="الاسم ثلاثي أو رباعي"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 outline-none"
-              />
-              {errors.name && (
-                <p className="text-[11px] text-rose-500 font-semibold">{errors.name}</p>
+              {permissionMode === 'default' ? (
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/60 space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>سيتم تطبيق الصلاحيات الافتراضية لقسم ({department}) تلقائياً:</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {DEFAULT_DEPT_PERMISSIONS[department].map(secId => {
+                      const sec = ALL_SYSTEM_SECTIONS.find(s => s.id === secId);
+                      return (
+                        <span
+                          key={secId}
+                          className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold text-emerald-900 dark:text-emerald-200"
+                        >
+                          {sec?.label || secId}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="px-2.5 py-0.5 rounded-full font-black bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border border-amber-300/40">
+                      {customPermissions.length} من {ALL_SYSTEM_SECTIONS.length} صلاحية مفعلة
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCustomPermissions(ALL_SYSTEM_SECTIONS.map(s => s.id))}
+                        className="px-2.5 py-1 font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        منح الكل
+                      </button>
+                      <span className="text-slate-300 dark:text-slate-600">|</span>
+                      <button
+                        type="button"
+                        onClick={() => setCustomPermissions(['dashboard'])}
+                        className="px-2.5 py-1 font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        إلغاء الكل
+                      </button>
+                      <span className="text-slate-300 dark:text-slate-600">|</span>
+                      <button
+                        type="button"
+                        onClick={() => setCustomPermissions(DEFAULT_DEPT_PERMISSIONS[department])}
+                        className="px-2.5 py-1 font-bold text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        استعادة الافتراضي
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {ALL_SYSTEM_SECTIONS.map(sec => {
+                      const isGranted = customPermissions.includes(sec.id);
+                      return (
+                        <button
+                          key={sec.id}
+                          type="button"
+                          onClick={() => togglePermission(sec.id)}
+                          className={`p-2.5 rounded-xl border text-right transition-all flex items-start gap-2.5 cursor-pointer ${
+                            isGranted
+                              ? 'border-emerald-500/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-slate-900 dark:text-white'
+                              : 'border-slate-200 dark:border-slate-700/80 bg-slate-50/40 dark:bg-slate-800/40 text-slate-400 dark:text-slate-500 hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="mt-0.5">
+                            {isGranted ? (
+                              <CheckSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            ) : (
+                              <Square className="w-4 h-4 text-slate-400 dark:text-slate-600 shrink-0" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className={`text-xs font-bold truncate ${isGranted ? 'text-slate-900 dark:text-slate-100' : 'text-slate-500'}`}>
+                                {sec.label}
+                              </span>
+                              <span className="text-[9px] px-1.5 py-0.2 rounded font-medium bg-slate-200/60 dark:bg-slate-700 text-slate-600 dark:text-slate-400 shrink-0">
+                                {sec.category}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                              {sec.description}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
             </div>
+          ) : (
+            <div className="p-4 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 font-bold flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>حساب الأدمن يمتلك كافة الصلاحيات لإدارة المنصة وتحديد الحسابات المصرح لها بالدخول.</span>
+            </div>
+          )}
 
-            {/* Phone */}
+          {/* Optional Personal Info */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                رقم الهاتف / الواتساب: <span className="text-rose-500">*</span>
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                <Phone className="w-3.5 h-3.5 text-slate-400" />
+                <span>رقم الهاتف / الواتساب (اختياري):</span>
               </label>
               <input
                 type="tel"
+                dir="ltr"
                 value={phone}
                 onChange={e => setPhone(e.target.value)}
-                placeholder="01012345678"
+                placeholder="+971 50 000 0000"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-mono text-left text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 outline-none"
               />
-              {errors.phone && (
-                <p className="text-[11px] text-rose-500 font-semibold">{errors.phone}</p>
-              )}
             </div>
 
-            {/* National ID */}
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                الرقم القومي / الهوية:
+                رقم الهوية (اختياري):
               </label>
               <input
                 type="text"
+                dir="ltr"
                 value={nationalId}
                 onChange={e => setNationalId(e.target.value)}
-                placeholder="14 رقم"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-mono text-left text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 outline-none"
-              />
-            </div>
-
-            {/* Email (Optional) */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                البريد الإلكتروني (اختياري):
-              </label>
-              <input
-                type="email"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                placeholder="name@theway.com"
+                placeholder=""
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-mono text-left text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600 outline-none"
               />
             </div>
           </div>
 
-          {/* Salary & Financial Compensation Section */}
+          {/* Salary & Compensation */}
           <div className="p-4 rounded-2xl bg-white dark:bg-slate-800/90 border border-emerald-500/20 space-y-4">
             <h4 className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
               <DollarSign className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>الراتب والبدلات المالية</span>
+              <span>الراتب وتاريخ التعيين (اختياري)</span>
             </h4>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              {/* Salary Type */}
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300">نظام الراتب:</label>
                 <select
@@ -572,21 +582,17 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                 </select>
               </div>
 
-              {/* Salary Value */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                  قيمة الراتب / الأجر (ج.م):
-                </label>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">قيمة الراتب / الأجر:</label>
                 <input
                   type="number"
                   value={salary}
                   onChange={e => setSalary(e.target.value)}
-                  placeholder="5000"
+                  placeholder="0"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm font-bold text-slate-900 dark:text-white outline-none"
                 />
               </div>
 
-              {/* Hire Date */}
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-700 dark:text-slate-300">تاريخ التعيين:</label>
                 <input
@@ -599,52 +605,51 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             </div>
           </div>
 
-          {/* Teacher Linkage if department is teachers */}
-          {department === 'مدرسين' && (
+          {department === 'مدرسين' && teachers.length > 0 && (
             <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                ربط الحساب بملف مدرس معتمد:
+                ربط الحساب بملف مدرس:
               </label>
               <select
                 value={teacherId}
                 onChange={e => setTeacherId(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500/20 outline-none"
               >
-                <option value="">-- بدون ربط أو إنشاء جديد --</option>
+                <option value="">-- بدون ربط --</option>
                 {teachers.map(t => (
                   <option key={t.id} value={t.id}>
-                    {t.name} ({t.phone})
+                    {t.name} {t.phone ? `(${t.phone})` : ''}
                   </option>
                 ))}
               </select>
             </div>
           )}
 
-          {/* Notes */}
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-slate-700 dark:text-slate-300">ملاحظات إضافية:</label>
             <input
               type="text"
               value={notes}
               onChange={e => setNotes(e.target.value)}
-              placeholder="أي ملاحظات حول الوظيفة أو شروط العمل..."
+              placeholder="ملاحظات اختيارية..."
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white outline-none"
             />
           </div>
 
-          {/* Active Status Checkbox */}
-          <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700">
-            <input
-              type="checkbox"
-              id="user-active-status"
-              checked={isActive}
-              onChange={e => setIsActive(e.target.checked)}
-              className="w-4 h-4 text-amber-600 rounded-md focus:ring-amber-500 cursor-pointer"
-            />
-            <label htmlFor="user-active-status" className="text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer">
-              حساب مفعل (يسمح للموظف بتسجيل الدخول إلى لوحة The Way بالصلاحيات المحددة أعلاه)
-            </label>
-          </div>
+          {!isPrimaryAdminEdit && (
+            <div className="flex items-center gap-3 p-3.5 rounded-2xl bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700">
+              <input
+                type="checkbox"
+                id="user-active-status"
+                checked={isActive}
+                onChange={e => setIsActive(e.target.checked)}
+                className="w-4 h-4 text-amber-600 rounded-md focus:ring-amber-500 cursor-pointer"
+              />
+              <label htmlFor="user-active-status" className="text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer">
+                مسموح لهذا البريد بتسجيل الدخول حالياً
+              </label>
+            </div>
+          )}
 
           {/* Action Buttons */}
           <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-700">
@@ -657,13 +662,32 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
             </button>
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-2xl bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-700 hover:to-amber-600 text-white text-xs font-black shadow-lg shadow-amber-600/30 transition-all cursor-pointer"
+              disabled={isSubmitting}
+              className="px-6 py-2.5 rounded-2xl bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-700 hover:to-amber-600 text-white text-xs font-black shadow-lg shadow-amber-600/30 transition-all cursor-pointer disabled:opacity-60"
             >
-              {userToEdit ? 'حفظ التعديلات والصلاحيات' : 'إنشاء حساب الموظف بالصلاحيات'}
+              {isSubmitting
+                ? 'جاري الحفظ...'
+                : userToEdit
+                  ? 'حفظ التعديلات والصلاحيات'
+                  : 'إضافة وتصريح البريد'}
             </button>
           </div>
         </form>
       </div>
+
+      <ConfirmModal
+        isOpen={isEditConfirmOpen}
+        onClose={() => setIsEditConfirmOpen(false)}
+        title="تأكيد تعديل بيانات وصلاحيات الموظف"
+        message={`هل أنت متأكد من حفظ التعديلات والصلاحيات الجديدة للحساب «${name.trim() || userToEdit?.name || ''}»؟`}
+        confirmLabel="نعم، حفظ التعديلات"
+        cancelLabel="مراجعة"
+        type="warning"
+        onConfirm={() => {
+          setIsEditConfirmOpen(false);
+          executeSaveUser();
+        }}
+      />
     </div>
   );
 };

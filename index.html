@@ -133,9 +133,6 @@
           const swPath = window.location.pathname.startsWith('/The-Way') ? '/The-Way/sw.js' : './sw.js';
           navigator.serviceWorker
             .register(swPath)
-            .then((registration) => {
-              registration.update().catch(() => {});
-            })
             .catch(() => {
               navigator.serviceWorker.register('./sw.js').catch(() => {});
             });

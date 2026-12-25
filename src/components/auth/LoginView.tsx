@@ -1,72 +1,47 @@
 import React, { useState } from 'react';
-import {
-  Lock,
-  Mail,
-  ArrowRight,
-  AlertCircle,
-  CheckCircle2,
-  KeyRound,
-  Eye,
-  EyeOff
-} from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { TheWayLogo } from '../common/TheWayLogo';
 import { InstallAppButton } from '../common/InstallAppPrompt';
 
+const GoogleIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+    <path
+      fill="#4285F4"
+      d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+    />
+    <path
+      fill="#34A853"
+      d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"
+    />
+    <path
+      fill="#FBBC05"
+      d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"
+    />
+    <path
+      fill="#EA4335"
+      d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+    />
+  </svg>
+);
+
 export const LoginView: React.FC = () => {
   const {
-    login,
+    loginWithGoogle,
     lastAuthError,
     clearAuthError,
-    requestPasswordReset,
     settings
   } = useApp();
 
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
-  const [resetFeedback, setResetFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [isResetting, setIsResetting] = useState(false);
 
-  const displayedError = localError || lastAuthError;
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLocalError(null);
-    setResetFeedback(null);
-
-    if (!username.trim()) {
-      setLocalError('يرجى إدخال اسم المستخدم أو البريد الإلكتروني');
-      return;
-    }
-
-    if (!password) {
-      setLocalError('يرجى إدخال كلمة المرور');
-      return;
-    }
-
+  const handleGoogleSignIn = async () => {
+    clearAuthError();
     setIsLoading(true);
-
     try {
-      await login(username.trim(), password);
+      await loginWithGoogle();
     } finally {
       setIsLoading(false);
-    }
-  };
-
-  const handlePasswordReset = async () => {
-    setLocalError(null);
-    clearAuthError();
-    setResetFeedback(null);
-    setIsResetting(true);
-
-    try {
-      const result = await requestPasswordReset(username);
-      setResetFeedback(result);
-    } finally {
-      setIsResetting(false);
     }
   };
 
@@ -75,148 +50,49 @@ export const LoginView: React.FC = () => {
       className="min-h-screen w-full bg-gradient-to-br from-[#F8FAFD] via-[#EDF4FC] to-[#E3EEF9] flex flex-col justify-between items-center p-4 sm:p-6 lg:p-8 font-sans antialiased text-slate-800 relative overflow-hidden"
       dir="rtl"
     >
-      {/* Dynamic Ambient Background Glows */}
+      {/* Ambient Background Glows */}
       <div className="absolute -top-40 right-1/4 w-[600px] h-[600px] bg-blue-300/25 rounded-full blur-[140px] pointer-events-none" />
       <div className="absolute -bottom-40 left-1/4 w-[600px] h-[600px] bg-sky-200/30 rounded-full blur-[140px] pointer-events-none" />
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[700px] bg-indigo-100/30 rounded-full blur-[160px] pointer-events-none" />
 
-      {/* Top Bar with PWA install & Status */}
-      <header className="w-full max-w-5xl z-20 flex items-center justify-between py-2">
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/80 backdrop-blur-md border border-slate-200/80 shadow-sm">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
-          <span className="text-xs font-bold text-slate-700">الخادم متصل وجاهز للعمل</span>
-        </div>
+      {/* Top Bar */}
+      <header className="w-full max-w-5xl z-20 flex items-center justify-end py-2">
         <InstallAppButton variant="header" />
       </header>
 
-      {/* Main Content Area */}
-      <main className="w-full max-w-5xl z-10 space-y-6 my-auto py-4">
-        {/* Transparent Brand Logo Presentation - Zero Background */}
+      {/* Main Content */}
+      <main className="w-full max-w-md z-10 flex flex-col items-center gap-8 my-auto py-4">
         <div className="flex flex-col items-center text-center">
-          <div className="relative inline-flex flex-col items-center justify-center p-2">
-            <TheWayLogo variant="light" size="hero" animated={true} />
-          </div>
+          <TheWayLogo variant="light" size="hero" animated={true} />
         </div>
 
-        {/* Main Grid: Login Card */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-6 lg:col-start-4 bg-white/95 backdrop-blur-2xl border border-slate-200/90 rounded-3xl p-6 sm:p-8 shadow-2xl shadow-blue-950/5 space-y-6">
-            <div className="border-b border-slate-100 pb-4 flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-black text-[#001F45] flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-[#0080DE]" />
-                  <span>تسجيل الدخول للنظام</span>
-                </h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  أدخل اسم المستخدم للموظف أو البريد الإلكتروني المسجل للمتابعة إلى لوحة التحكم
-                </p>
-              </div>
+        <div className="w-full bg-white/95 backdrop-blur-2xl border border-slate-200/90 rounded-3xl p-7 sm:p-8 shadow-2xl shadow-blue-950/5 space-y-6 text-center">
+          <h2 className="text-xl font-black text-[#001F45]">
+            تسجيل الدخول
+          </h2>
+
+          {lastAuthError && (
+            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5 leading-relaxed text-right">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
+              <span>{lastAuthError}</span>
             </div>
+          )}
 
-            {displayedError && (
-              <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5 leading-relaxed">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
-                <span>{displayedError}</span>
-              </div>
+          <button
+            type="button"
+            onClick={handleGoogleSignIn}
+            disabled={isLoading}
+            className="w-full py-3.5 px-5 rounded-2xl bg-white hover:bg-slate-50 active:scale-[0.99] text-slate-800 font-bold text-sm border border-slate-300 shadow-sm hover:shadow-md transition-all flex items-center justify-center gap-3 cursor-pointer disabled:opacity-60"
+          >
+            {isLoading ? (
+              <span className="inline-block w-5 h-5 border-2 border-[#0070CE] border-t-transparent rounded-full animate-spin" />
+            ) : (
+              <>
+                <GoogleIcon className="w-5 h-5 shrink-0" />
+                <span>تسجيل الدخول باستخدام Google</span>
+              </>
             )}
-
-            {resetFeedback && (
-              <div
-                className={`p-3.5 rounded-2xl text-xs flex items-start gap-2.5 leading-relaxed border ${
-                  resetFeedback.ok
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
-                }`}
-              >
-                {resetFeedback.ok ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 mt-0.5" />
-                )}
-                <span>{resetFeedback.message}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                  <Mail className="w-3.5 h-3.5 text-[#0070CE]" />
-                  <span>اسم المستخدم أو البريد الإلكتروني:</span>
-                </label>
-                <input
-                  type="text"
-                  autoComplete="username"
-                  dir="ltr"
-                  value={username}
-                  onChange={e => {
-                    setUsername(e.target.value);
-                    if (localError) setLocalError(null);
-                    if (lastAuthError) clearAuthError();
-                    if (resetFeedback) setResetFeedback(null);
-                  }}
-                  placeholder="username أو email@example.com"
-                  className="w-full px-4 py-3 rounded-2xl bg-[#F8FAFD] border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-[#0070CE] transition-all text-left font-mono"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <KeyRound className="w-3.5 h-3.5 text-[#0070CE]" />
-                    <span>كلمة المرور (Password):</span>
-                  </label>
-                  <button
-                    type="button"
-                    disabled={isResetting}
-                    onClick={handlePasswordReset}
-                    className="text-[11px] font-bold text-[#0070CE] hover:text-[#004D99] hover:underline transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    {isResetting ? 'جاري الإرسال...' : 'نسيت كلمة المرور؟'}
-                  </button>
-                </div>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    dir="ltr"
-                    value={password}
-                    onChange={e => {
-                      setPassword(e.target.value);
-                      if (localError) setLocalError(null);
-                      if (lastAuthError) clearAuthError();
-                    }}
-                    placeholder="••••••••"
-                    className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#F8FAFD] border border-slate-200 text-slate-900 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-[#0070CE] transition-all text-left font-mono"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition-colors cursor-pointer p-1"
-                    title={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#0080DE] via-[#0060BA] to-[#004D99] hover:from-[#0070CE] hover:to-[#013673] active:scale-[0.99] text-white font-black text-sm shadow-lg shadow-blue-600/25 hover:shadow-blue-600/40 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                {isLoading ? (
-                  <span className="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                ) : (
-                  <>
-                    <span>تسجيل الدخول والمتابعة</span>
-                    <ArrowRight className="w-4 h-4 rotate-180" />
-                  </>
-                )}
-              </button>
-            </form>
-          </div>
+          </button>
         </div>
       </main>
 

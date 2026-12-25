@@ -5,6 +5,15 @@
 /* Smooth transitions for dark mode toggles */
 html {
   color-scheme: light;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+body {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 html.dark {
@@ -33,3 +42,131 @@ html.dark {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.7);
 }
+
+/* Vibrant luminous platform canvas (light & dark) */
+.app-canvas {
+  background-color: #f0f5fc;
+  background-image:
+    radial-gradient(at 8% 12%, rgba(0, 112, 206, 0.12) 0px, transparent 48%),
+    radial-gradient(at 92% 8%, rgba(245, 158, 11, 0.11) 0px, transparent 42%),
+    radial-gradient(at 82% 88%, rgba(14, 165, 233, 0.12) 0px, transparent 48%),
+    radial-gradient(at 15% 85%, rgba(99, 102, 241, 0.08) 0px, transparent 46%);
+}
+
+html.dark .app-canvas {
+  background-color: #071022;
+  background-image:
+    radial-gradient(at 10% 10%, rgba(0, 112, 206, 0.22) 0px, transparent 48%),
+    radial-gradient(at 90% 12%, rgba(245, 158, 11, 0.12) 0px, transparent 42%),
+    radial-gradient(at 80% 90%, rgba(14, 165, 233, 0.16) 0px, transparent 46%),
+    radial-gradient(at 20% 88%, rgba(56, 189, 248, 0.10) 0px, transparent 46%);
+}
+
+/* Deep royal sapphire sidebar gradient */
+.sidebar-vibrant {
+  background: linear-gradient(170deg, #07152f 0%, #0b2248 48%, #0a1b39 100%);
+}
+
+/* Frosted elevated header bar */
+.header-glass {
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+html.dark .header-glass {
+  background: rgba(9, 20, 42, 0.84);
+}
+
+/* Smooth announcement message reveal */
+@keyframes announcementSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.announcement-slide-in {
+  animation: announcementSlideIn 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .announcement-slide-in {
+    animation: none;
+  }
+}
+
+/* Hide scrollbars cleanly on compact mobile action strips */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Bidirectional Announcements Ticker (RTL Arabic: left->right so first word enters first; LTR English: right->left) */
+.ticker-viewport {
+  overflow: hidden;
+  direction: ltr;
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 18px, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 18px, #000 calc(100% - 18px), transparent 100%);
+}
+
+@keyframes tickerScrollRtl {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(var(--ticker-w, 100vw));
+  }
+}
+
+@keyframes tickerScrollLtr {
+  from {
+    transform: translateX(var(--ticker-w, 100vw));
+  }
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+.ticker-track-rtl {
+  display: inline-block;
+  white-space: nowrap;
+  will-change: transform;
+  animation-name: tickerScrollRtl;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+
+.ticker-track-ltr {
+  display: inline-block;
+  white-space: nowrap;
+  will-change: transform;
+  animation-name: tickerScrollLtr;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+
+.ticker-viewport:hover .ticker-track-rtl,
+.ticker-viewport:hover .ticker-track-ltr,
+.ticker-paused {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track-rtl,
+  .ticker-track-ltr {
+    animation: none !important;
+    transform: none !important;
+    white-space: normal;
+  }
+}
+
+

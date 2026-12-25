@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Modal } from '../../common/Modal';
+import { ConfirmModal } from '../../common/ConfirmModal';
 import { useApp } from '../../../context/AppContext';
 import { Session, SessionStatus, SessionType } from '../../../types';
 import { AlertTriangle, CheckCircle2, Users, DoorOpen, Clock, Calendar } from 'lucide-react';
@@ -45,6 +46,7 @@ export const SessionFormModal: React.FC<SessionFormModalProps> = ({
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [isEditConfirmOpen, setIsEditConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -119,6 +121,15 @@ export const SessionFormModal: React.FC<SessionFormModalProps> = ({
     e.preventDefault();
     if (!validate()) return;
 
+    if (sessionToEdit) {
+      setIsEditConfirmOpen(true);
+      return;
+    }
+
+    executeSave();
+  };
+
+  const executeSave = () => {
     try {
       const selectedSubject = subjects.find(s => s.id === formData.subjectId) || subjects[0];
       const selectedTeacher = teachers.find(t => t.id === formData.teacherId) || teachers[0];
@@ -167,6 +178,7 @@ export const SessionFormModal: React.FC<SessionFormModalProps> = ({
   };
 
   return (
+    <>
     <Modal
       isOpen={isOpen}
       onClose={onClose}
@@ -388,5 +400,20 @@ export const SessionFormModal: React.FC<SessionFormModalProps> = ({
         </div>
       </form>
     </Modal>
+
+    <ConfirmModal
+      isOpen={isEditConfirmOpen}
+      onClose={() => setIsEditConfirmOpen(false)}
+      title="تأكيد تعديل بيانات الحصة"
+      message={`هل أنت متأكد من حفظ التعديلات على الحصة «${formData.title.trim() || sessionToEdit?.title || ''}»؟`}
+      confirmLabel="نعم، حفظ التعديلات"
+      cancelLabel="مراجعة"
+      type="warning"
+      onConfirm={() => {
+        setIsEditConfirmOpen(false);
+        executeSave();
+      }}
+    />
+    </>
   );
 };

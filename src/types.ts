@@ -276,6 +276,25 @@ export interface NotificationItem {
   priority: 'low' | 'medium' | 'high';
 }
 
+// -------------------- Announcements --------------------
+
+export type AnnouncementPriority = 'info' | 'warning' | 'urgent' | 'success';
+export type AnnouncementTargetType = 'all' | 'departments' | 'users';
+
+export interface Announcement {
+  id: string;
+  title: string;
+  message: string;
+  priority: AnnouncementPriority;
+  targetType: AnnouncementTargetType;
+  targetDepartments?: string[];
+  targetUserEmails?: string[];
+  isActive: boolean;
+  createdAt: string;
+  updatedAt?: string;
+  createdByName?: string;
+}
+
 // -------------------- Audit Logs --------------------
 
 export enum AuditAction {

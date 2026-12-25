@@ -158,17 +158,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   return (
     <div className="space-y-7 text-right">
       {/* SECTION: Soulful Hero Header & Command Center */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white p-6 sm:p-8 shadow-2xl border border-indigo-900/40">
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#002D62] via-[#0057B8] to-[#0284C7] text-white p-6 sm:p-8 shadow-xl shadow-blue-950/15 border border-sky-300/25">
         {/* Ambient Glows */}
-        <div className="absolute top-0 right-1/4 w-96 h-96 bg-indigo-500/15 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 left-10 w-80 h-80 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -top-16 right-1/4 w-96 h-96 bg-sky-300/25 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-20 left-8 w-80 h-80 bg-amber-400/20 rounded-full blur-3xl pointer-events-none" />
 
         <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-3">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/15 text-xs font-bold text-indigo-200">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <div className="inline-flex items-center gap-2 text-xs font-bold text-sky-100">
               <span>{greeting}، {currentUser.name}</span>
-              <span className="text-white/40">•</span>
+              <span className="text-white/40">·</span>
               <span className="text-amber-300 font-black">{currentUser.department}</span>
             </div>
 
@@ -176,12 +175,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <TheWayLogo
                 variant="white"
                 size="custom"
-                customSizeClass="h-16 sm:h-20 md:h-24 max-w-[300px]"
-                className="px-4 py-2 sm:px-5 sm:py-2.5 shadow-xl shadow-black/25 border border-white/80"
+                customSizeClass="h-14 sm:h-18 md:h-22 max-w-[280px]"
+                className="px-4 py-2 sm:px-5 sm:py-2.5 shadow-xl shadow-blue-950/25 border border-white/80"
               />
             </h1>
 
-            <p className="text-xs sm:text-sm text-indigo-200/90 max-w-2xl leading-relaxed">
+            <p className="text-xs sm:text-sm text-sky-100/95 max-w-2xl leading-relaxed">
               لوحة التحكم والعمليات المباشرة: متابعة الحصص الجارية في القاعات، تسجيل الحضور بالأكواد الذكية، وتوثيق المتغيرات المالية والأكاديمية بالوقت الفعلي.
             </p>
           </div>

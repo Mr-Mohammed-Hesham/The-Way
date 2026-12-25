@@ -67,7 +67,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} title={title} maxWidth="md">
+    <Modal isOpen={isOpen} onClose={handleClose} title={title} maxWidth="md" zIndexClass="z-[80]">
       <div className="space-y-4 text-right">
         <div className={`p-4 rounded-2xl border flex items-center gap-3.5 ${bgMap[actualVariant]}`}>
           <div className="p-2 rounded-xl bg-white dark:bg-slate-800 shadow-xs shrink-0">{iconMap[actualVariant]}</div>

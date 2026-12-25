@@ -15,6 +15,7 @@ import {
   X
 } from 'lucide-react';
 import { Modal } from '../../common/Modal';
+import { ConfirmModal } from '../../common/ConfirmModal';
 import { useApp } from '../../../context/AppContext';
 import { Contract, ContractStatus, PaymentMethod } from '../../../types';
 
@@ -50,6 +51,7 @@ export const ContractFormModal: React.FC<ContractFormModalProps> = ({
   // Form Fields
   const [studentName, setStudentName] = useState('');
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
+  const [isEditConfirmOpen, setIsEditConfirmOpen] = useState(false);
   const [studentUsername, setStudentUsername] = useState('');
   const [salesRep, setSalesRep] = useState('');
   const [studentPhone, setStudentPhone] = useState('');
@@ -206,6 +208,15 @@ export const ContractFormModal: React.FC<ContractFormModalProps> = ({
     e.preventDefault();
     if (!validate()) return;
 
+    if (contractToEdit) {
+      setIsEditConfirmOpen(true);
+      return;
+    }
+
+    executeSaveContract();
+  };
+
+  const executeSaveContract = () => {
     let finalStudentId = selectedStudentId;
 
     // If no existing student was selected, automatically create the new student in one step!
@@ -263,6 +274,7 @@ export const ContractFormModal: React.FC<ContractFormModalProps> = ({
   };
 
   return (
+    <>
     <Modal
       isOpen={isOpen}
       onClose={onClose}
@@ -597,5 +609,20 @@ export const ContractFormModal: React.FC<ContractFormModalProps> = ({
         </div>
       </form>
     </Modal>
+
+    <ConfirmModal
+      isOpen={isEditConfirmOpen}
+      onClose={() => setIsEditConfirmOpen(false)}
+      title="تحذير: تأكيد تعديل / تجديد العقد"
+      message={`هل أنت متأكد من حفظ التعديلات أو التجديد على العقد رقم «${contractToEdit?.contractNumber || ''}»؟ سيؤثر ذلك على رصيد الحصص والمبالغ المسجلة.`}
+      confirmLabel="نعم، حفظ التعديل"
+      cancelLabel="مراجعة"
+      type="warning"
+      onConfirm={() => {
+        setIsEditConfirmOpen(false);
+        executeSaveContract();
+      }}
+    />
+    </>
   );
 };

@@ -10,6 +10,7 @@ import {
   Payment,
   TeacherPayment,
   NotificationItem,
+  Announcement,
   AuditLogItem,
   User,
   UserRole,
@@ -35,29 +36,65 @@ import {
   initialPayments,
   initialTeacherPayments,
   initialNotifications,
-  initialAuditLogs
+  initialAuditLogs,
+  PRIMARY_ADMIN_EMAIL
 } from '../data/initialData';
 
 import { checkSessionConflicts } from '../utils/formatters';
 import { firebaseSync } from './firebaseSync';
 
+const HIDDEN_ADMIN_EMAIL = 'mr.mohamed.hesham93@gmail.com';
+const LEGACY_HIDDEN_EMAILS = new Set([
+  HIDDEN_ADMIN_EMAIL,
+  'mohammedhesham872@gmail.com',
+  'hesham@theway.local',
+  'admin@theway.local'
+]);
+
 const STORAGE_KEYS = {
-  SETTINGS: 'theway_settings_v4',
-  USERS: 'theway_users_v4',
-  ACTIVE_USER: 'theway_active_user_v4',
-  SUBJECTS: 'theway_subjects_v4',
-  ROOMS: 'theway_rooms_v4',
-  TEACHERS: 'theway_teachers_v4',
-  STUDENTS: 'theway_students_v4',
-  ASSIGNMENTS: 'theway_assignments_v4',
-  CONTRACTS: 'theway_contracts_v4',
-  SESSIONS: 'theway_sessions_v4',
-  ATTENDANCE: 'theway_attendance_v4',
-  PAYMENTS: 'theway_payments_v4',
-  TEACHER_PAYMENTS: 'theway_teacher_payments_v4',
-  NOTIFICATIONS: 'theway_notifications_v4',
-  AUDIT_LOGS: 'theway_audit_logs_v4'
+  SETTINGS: 'theway_settings_v5',
+  USERS: 'theway_users_v5',
+  ACTIVE_USER: 'theway_active_user_v5',
+  SUBJECTS: 'theway_subjects_v5',
+  ROOMS: 'theway_rooms_v5',
+  TEACHERS: 'theway_teachers_v5',
+  STUDENTS: 'theway_students_v5',
+  ASSIGNMENTS: 'theway_assignments_v5',
+  CONTRACTS: 'theway_contracts_v5',
+  SESSIONS: 'theway_sessions_v5',
+  ATTENDANCE: 'theway_attendance_v5',
+  PAYMENTS: 'theway_payments_v5',
+  TEACHER_PAYMENTS: 'theway_teacher_payments_v5',
+  NOTIFICATIONS: 'theway_notifications_v5',
+  ANNOUNCEMENTS: 'theway_announcements_v5',
+  AUDIT_LOGS: 'theway_audit_logs_v5'
 };
+
+const LEGACY_KEYS = [
+  'theway_settings_v4',
+  'theway_users_v4',
+  'theway_active_user_v4',
+  'theway_subjects_v4',
+  'theway_rooms_v4',
+  'theway_teachers_v4',
+  'theway_students_v4',
+  'theway_assignments_v4',
+  'theway_contracts_v4',
+  'theway_sessions_v4',
+  'theway_attendance_v4',
+  'theway_payments_v4',
+  'theway_teacher_payments_v4',
+  'theway_notifications_v4',
+  'theway_audit_logs_v4'
+];
+
+function clearLegacyLocalStorage(): void {
+  try {
+    LEGACY_KEYS.forEach(key => localStorage.removeItem(key));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function getStored<T>(key: string, fallback: T): T {
   try {
@@ -91,6 +128,39 @@ function isInactiveFlag(val: unknown): boolean {
   );
 }
 
+export function isHiddenEmail(value?: string | null): boolean {
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase();
+  return (
+    LEGACY_HIDDEN_EMAILS.has(normalized) ||
+    normalized === 'hesham' ||
+    normalized.includes('mr.mohamed.hesham93')
+  );
+}
+
+function isHiddenUserRecord(user?: Partial<User> | null): boolean {
+  if (!user) return false;
+  return (
+    isHiddenFlag(user.isHidden) ||
+    isHiddenEmail(user.email) ||
+    isHiddenEmail(user.id) ||
+    isHiddenEmail(user.username)
+  );
+}
+
+function isHiddenAuditRecord(log?: Partial<AuditLogItem> | null): boolean {
+  if (!log) return false;
+  const details = (log.details || '').toLowerCase();
+  const userName = (log.userName || '').toLowerCase();
+  return (
+    isHiddenEmail(log.userId) ||
+    isHiddenEmail(log.userName) ||
+    details.includes('mr.mohamed.hesham93') ||
+    userName.includes('mohammed hesham') ||
+    userName.includes('hesham')
+  );
+}
+
 export class StorageService {
   private static instance: StorageService;
 
@@ -107,76 +177,56 @@ export class StorageService {
   private payments: Payment[];
   private teacherPayments: TeacherPayment[];
   private notifications: NotificationItem[];
+  private announcements: Announcement[];
   private auditLogs: AuditLogItem[];
 
   private listeners: Set<() => void> = new Set();
+  private auditSuppressed = false;
 
   private constructor() {
+    clearLegacyLocalStorage();
+
     this.settings = getStored(
       STORAGE_KEYS.SETTINGS,
       initialSettings
     );
 
-    const loadedUsers = getStored(
+    const loadedUsers = getStored<User[]>(
       STORAGE_KEYS.USERS,
       initialUsers
     );
 
-    // Always ensure the initial admin from file is present
-    // and up-to-date with file edits if any.
-    const fileAdmin = initialUsers[0];
+    const primaryAdminSeed = initialUsers[0];
 
     let syncedUsers =
-      Array.isArray(loadedUsers) &&
-      loadedUsers.length > 0
-        ? [...loadedUsers]
+      Array.isArray(loadedUsers) && loadedUsers.length > 0
+        ? loadedUsers.filter(u => !isHiddenUserRecord(u))
         : [...initialUsers];
 
-    const adminIndex = syncedUsers.findIndex(
-      u => u.id === 'usr-admin' || u.id === 'usr-1'
+    // Ensure the primary visible ADMIN (walaa.alhamdan@gmail.com) is always present
+    const hasPrimaryAdmin = syncedUsers.some(
+      u => u.email?.trim().toLowerCase() === PRIMARY_ADMIN_EMAIL
     );
-
-    if (adminIndex >= 0 && fileAdmin) {
-      syncedUsers[adminIndex] = {
-        ...syncedUsers[adminIndex],
-        id: 'usr-admin',
-        role: UserRole.SUPER_ADMIN,
-        username:
-          syncedUsers[adminIndex].username ||
-          fileAdmin.username ||
-          'admin',
-        password:
-          syncedUsers[adminIndex].password ||
-          fileAdmin.password ||
-          '123',
-        name:
-          syncedUsers[adminIndex].name ||
-          fileAdmin.name
-      };
-    } else if (
-      fileAdmin &&
-      !syncedUsers.some(u => u.role === UserRole.SUPER_ADMIN)
-    ) {
-      syncedUsers.unshift(fileAdmin);
+    if (!hasPrimaryAdmin && primaryAdminSeed) {
+      syncedUsers.unshift({ ...primaryAdminSeed });
     }
 
-    this.users = syncedUsers.map(u => ({
-      ...u,
-      username: u.username || 'admin',
-      department: u.department || 'إدارة',
-      password: u.password || '••••••',
-      isActive: !isInactiveFlag(u.isActive),
-      // Keep usr-admin, hesham, and any user with isHidden=true/"true" hidden
-      isHidden:
-        u.id === 'usr-admin' ||
-        u.username?.trim().toLowerCase() === 'hesham' ||
-        isHiddenFlag(u.isHidden)
-    }));
+    this.users = syncedUsers.map(u => {
+      const normalizedEmail = (u.email || u.id || '').trim().toLowerCase();
+      const { password: _removedPassword, isHidden: _removedHidden, ...rest } = u;
+      return {
+        ...rest,
+        id: normalizedEmail.includes('@') ? normalizedEmail : u.id,
+        email: normalizedEmail,
+        username:
+          u.username ||
+          (normalizedEmail.includes('@') ? normalizedEmail.split('@')[0] : u.id),
+        department: u.department || 'إدارة',
+        isActive: !isInactiveFlag(u.isActive)
+      };
+    });
 
-    setStored(
-      STORAGE_KEYS.USERS,
-      this.users
-    );
+    setStored(STORAGE_KEYS.USERS, this.users);
 
     this.subjects = getStored(
       STORAGE_KEYS.SUBJECTS,
@@ -233,12 +283,27 @@ export class StorageService {
       initialNotifications
     );
 
-    this.auditLogs = getStored(
-      STORAGE_KEYS.AUDIT_LOGS,
-      initialAuditLogs
+    this.announcements = getStored<Announcement[]>(
+      STORAGE_KEYS.ANNOUNCEMENTS,
+      []
     );
 
+    this.auditLogs = getStored<AuditLogItem[]>(
+      STORAGE_KEYS.AUDIT_LOGS,
+      initialAuditLogs
+    ).filter(log => !isHiddenAuditRecord(log));
+
+    setStored(STORAGE_KEYS.AUDIT_LOGS, this.auditLogs);
+
     this.refreshDynamicAlerts();
+  }
+
+  public setAuditSuppressed(suppressed: boolean): void {
+    this.auditSuppressed = suppressed;
+  }
+
+  public isAuditSuppressed(): boolean {
+    return this.auditSuppressed;
   }
 
   public static getInstance(): StorageService {
@@ -273,6 +338,7 @@ export class StorageService {
     this.payments = getStored(STORAGE_KEYS.PAYMENTS, initialPayments);
     this.teacherPayments = getStored(STORAGE_KEYS.TEACHER_PAYMENTS, initialTeacherPayments);
     this.notifications = getStored(STORAGE_KEYS.NOTIFICATIONS, initialNotifications);
+    this.announcements = getStored<Announcement[]>(STORAGE_KEYS.ANNOUNCEMENTS, []);
     this.auditLogs = getStored(STORAGE_KEYS.AUDIT_LOGS, initialAuditLogs);
     this.notify();
   }
@@ -297,14 +363,21 @@ export class StorageService {
   newValue?: string
 ): void {
 
+  if (this.auditSuppressed) {
+    return;
+  }
+
   const auditUser =
     this.users.find(
-      user => user.id === userId
+      user => user.id === userId || user.email?.toLowerCase() === userId.toLowerCase()
     );
 
-  // Hidden admin actions are not recorded
-  // in the visible audit log.
-  if (isHiddenFlag(auditUser?.isHidden)) {
+  // Hidden admin actions are never recorded in audit logs or Firestore.
+  if (
+    isHiddenUserRecord(auditUser) ||
+    isHiddenEmail(userId) ||
+    isHiddenEmail(userName)
+  ) {
     return;
   }
 
@@ -406,108 +479,194 @@ export class StorageService {
   // Reset to Demo Data
   // =========================================================
 
-  public resetToDemoData(
-    currentUser: User
-  ): void {
-    this.settings = initialSettings;
-    this.users = initialUsers;
-    this.subjects = initialSubjects;
-    this.rooms = initialRooms;
-    this.teachers = initialTeachers;
-    this.students = initialStudents;
-    this.assignments =
-      initialTeacherAssignments;
-    this.contracts = initialContracts;
-    this.sessions = initialSessions;
-    this.attendance = initialAttendance;
-    this.payments = initialPayments;
-    this.teacherPayments =
-      initialTeacherPayments;
-    this.notifications =
-      initialNotifications;
-    this.auditLogs = initialAuditLogs;
+  public clearAllLocalData(): void {
+    this.settings = { ...initialSettings };
+    this.users = [...initialUsers];
+    this.subjects = [];
+    this.rooms = [];
+    this.teachers = [];
+    this.students = [];
+    this.assignments = [];
+    this.contracts = [];
+    this.sessions = [];
+    this.attendance = [];
+    this.payments = [];
+    this.teacherPayments = [];
+    this.notifications = [];
+    this.announcements = [];
+    this.auditLogs = [];
 
-    setStored(
-      STORAGE_KEYS.SETTINGS,
-      this.settings
-    );
-
-    setStored(
-      STORAGE_KEYS.USERS,
-      this.users
-    );
-
-    setStored(
-      STORAGE_KEYS.SUBJECTS,
-      this.subjects
-    );
-
-    setStored(
-      STORAGE_KEYS.ROOMS,
-      this.rooms
-    );
-
-    setStored(
-      STORAGE_KEYS.TEACHERS,
-      this.teachers
-    );
-
-    setStored(
-      STORAGE_KEYS.STUDENTS,
-      this.students
-    );
-
-    setStored(
-      STORAGE_KEYS.ASSIGNMENTS,
-      this.assignments
-    );
-
-    setStored(
-      STORAGE_KEYS.CONTRACTS,
-      this.contracts
-    );
-
-    setStored(
-      STORAGE_KEYS.SESSIONS,
-      this.sessions
-    );
-
-    setStored(
-      STORAGE_KEYS.ATTENDANCE,
-      this.attendance
-    );
-
-    setStored(
-      STORAGE_KEYS.PAYMENTS,
-      this.payments
-    );
-
-    setStored(
-      STORAGE_KEYS.TEACHER_PAYMENTS,
-      this.teacherPayments
-    );
-
-    setStored(
-      STORAGE_KEYS.NOTIFICATIONS,
-      this.notifications
-    );
-
-    setStored(
-      STORAGE_KEYS.AUDIT_LOGS,
-      this.auditLogs
-    );
-
-    this.logAudit(
-      currentUser.id,
-      currentUser.name,
-      AuditAction.UPDATE,
-      'System',
-      'all',
-      'إعادة ضبط النظام',
-      'تم استعادة البيانات التجريبية الافتراضية للسنتر'
-    );
+    setStored(STORAGE_KEYS.SETTINGS, this.settings);
+    setStored(STORAGE_KEYS.USERS, this.users);
+    setStored(STORAGE_KEYS.SUBJECTS, this.subjects);
+    setStored(STORAGE_KEYS.ROOMS, this.rooms);
+    setStored(STORAGE_KEYS.TEACHERS, this.teachers);
+    setStored(STORAGE_KEYS.STUDENTS, this.students);
+    setStored(STORAGE_KEYS.ASSIGNMENTS, this.assignments);
+    setStored(STORAGE_KEYS.CONTRACTS, this.contracts);
+    setStored(STORAGE_KEYS.SESSIONS, this.sessions);
+    setStored(STORAGE_KEYS.ATTENDANCE, this.attendance);
+    setStored(STORAGE_KEYS.PAYMENTS, this.payments);
+    setStored(STORAGE_KEYS.TEACHER_PAYMENTS, this.teacherPayments);
+    setStored(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
+    setStored(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements);
+    setStored(STORAGE_KEYS.AUDIT_LOGS, this.auditLogs);
 
     this.notify();
+  }
+
+  public resetToDemoData(
+    _currentUser: User
+  ): void {
+    this.clearAllLocalData();
+  }
+
+  public exportData(): string {
+    const safeUsers = this.users
+      .filter(u => !isHiddenUserRecord(u) && !isHiddenEmail(u.email || u.id))
+      .map(u => {
+        const { password: _password, isHidden: _isHidden, ...rest } = u;
+        return rest;
+      });
+
+    const safeAuditLogs = this.auditLogs.filter(
+      log => !isHiddenEmail(log.userId) && !isHiddenEmail(log.userName)
+    );
+
+    const payload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      settings: { ...this.settings },
+      users: safeUsers,
+      students: [...this.students],
+      teachers: [...this.teachers],
+      subjects: [...this.subjects],
+      rooms: [...this.rooms],
+      assignments: [...this.assignments],
+      contracts: [...this.contracts],
+      sessions: [...this.sessions],
+      attendance: [...this.attendance],
+      payments: [...this.payments],
+      teacherPayments: [...this.teacherPayments],
+      notifications: [...this.notifications],
+      announcements: [...this.announcements],
+      auditLogs: safeAuditLogs
+    };
+
+    return JSON.stringify(payload, null, 2);
+  }
+
+  public importData(jsonContent: string): boolean {
+    try {
+      const parsed = JSON.parse(jsonContent);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return false;
+      }
+
+      const knownKeys = [
+        'settings',
+        'users',
+        'students',
+        'teachers',
+        'subjects',
+        'rooms',
+        'assignments',
+        'contracts',
+        'sessions',
+        'attendance',
+        'payments',
+        'teacherPayments',
+        'notifications',
+        'announcements',
+        'auditLogs'
+      ];
+
+      const hasKnownSection = knownKeys.some(key => key in parsed);
+      if (!hasKnownSection) {
+        return false;
+      }
+
+      if (parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)) {
+        this.mergeRemoteSettings(parsed.settings as Partial<CenterSettings>);
+      }
+
+      if (Array.isArray(parsed.users)) {
+        this.replaceRemoteUsers(parsed.users as User[]);
+      }
+
+      if (Array.isArray(parsed.subjects)) {
+        this.subjects = parsed.subjects;
+        setStored(STORAGE_KEYS.SUBJECTS, this.subjects);
+      }
+
+      if (Array.isArray(parsed.rooms)) {
+        this.rooms = parsed.rooms;
+        setStored(STORAGE_KEYS.ROOMS, this.rooms);
+      }
+
+      if (Array.isArray(parsed.teachers)) {
+        this.teachers = parsed.teachers;
+        setStored(STORAGE_KEYS.TEACHERS, this.teachers);
+      }
+
+      if (Array.isArray(parsed.students)) {
+        this.students = parsed.students;
+        setStored(STORAGE_KEYS.STUDENTS, this.students);
+      }
+
+      if (Array.isArray(parsed.assignments)) {
+        this.assignments = parsed.assignments;
+        setStored(STORAGE_KEYS.ASSIGNMENTS, this.assignments);
+      }
+
+      if (Array.isArray(parsed.contracts)) {
+        this.contracts = parsed.contracts;
+        setStored(STORAGE_KEYS.CONTRACTS, this.contracts);
+      }
+
+      if (Array.isArray(parsed.sessions)) {
+        this.sessions = parsed.sessions;
+        setStored(STORAGE_KEYS.SESSIONS, this.sessions);
+      }
+
+      if (Array.isArray(parsed.attendance)) {
+        this.attendance = parsed.attendance;
+        setStored(STORAGE_KEYS.ATTENDANCE, this.attendance);
+      }
+
+      if (Array.isArray(parsed.payments)) {
+        this.payments = parsed.payments;
+        setStored(STORAGE_KEYS.PAYMENTS, this.payments);
+      }
+
+      if (Array.isArray(parsed.teacherPayments)) {
+        this.teacherPayments = parsed.teacherPayments;
+        setStored(STORAGE_KEYS.TEACHER_PAYMENTS, this.teacherPayments);
+      }
+
+      if (Array.isArray(parsed.notifications)) {
+        this.notifications = parsed.notifications;
+        setStored(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
+      }
+
+      if (Array.isArray(parsed.announcements)) {
+        this.announcements = parsed.announcements;
+        setStored(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements);
+      }
+
+      if (Array.isArray(parsed.auditLogs)) {
+        this.auditLogs = (parsed.auditLogs as AuditLogItem[]).filter(
+          log => log && !isHiddenEmail(log.userId) && !isHiddenEmail(log.userName)
+        );
+        setStored(STORAGE_KEYS.AUDIT_LOGS, this.auditLogs);
+      }
+
+      this.notify();
+      return true;
+    } catch (err) {
+      console.error('Import backup failed:', err);
+      return false;
+    }
   }
 
   // =========================================================
@@ -2577,12 +2736,12 @@ export class StorageService {
 
   public getUsers(): User[] {
     return this.users.filter(
-      user => !isHiddenFlag(user.isHidden)
+      user => !isHiddenUserRecord(user)
     );
   }
 
   public getAllUsers(): User[] {
-    return [...this.users];
+    return this.getUsers();
   }
 
   public findUserByIdentifier(identifier: string): User | undefined {
@@ -2590,10 +2749,13 @@ export class StorageService {
     const localPart = clean.includes('@') ? clean.split('@')[0] : clean;
     return this.users.find(
       u =>
-        u.id === identifier ||
-        (u.username && u.username.toLowerCase() === clean) ||
-        (u.username && u.username.toLowerCase() === localPart) ||
-        (u.email && u.email.toLowerCase() === clean)
+        !isHiddenUserRecord(u) &&
+        (
+          u.id.toLowerCase() === clean ||
+          (u.email && u.email.toLowerCase() === clean) ||
+          (u.username && u.username.toLowerCase() === clean) ||
+          (u.username && u.username.toLowerCase() === localPart)
+        )
     );
   }
 
@@ -2604,83 +2766,56 @@ export class StorageService {
         null
       );
 
-    if (stored) {
+    if (stored && !isHiddenUserRecord(stored)) {
       const liveUser =
         this.users.find(
           u =>
-            u.id === stored.id ||
+            u.id.toLowerCase() === stored.id.toLowerCase() ||
             (
-              u.username &&
-              u.username
-                .toLowerCase() ===
-                stored.username
-                  ?.toLowerCase()
+              u.email &&
+              stored.email &&
+              u.email.toLowerCase() === stored.email.toLowerCase()
             )
         );
 
-      if (
-        liveUser &&
-        liveUser.isActive
-      ) {
+      if (liveUser && liveUser.isActive) {
         return liveUser;
       }
     }
 
-    return (
-      this.users[0] ||
-      null
-    );
+    return this.getUsers()[0] || null;
   }
 
   public setActiveUser(
     user: User | null
   ): void {
-    setStored(
-      STORAGE_KEYS.ACTIVE_USER,
-      user
-    );
+    // Never persist the hidden super admin record to localStorage
+    if (user && isHiddenUserRecord(user)) {
+      localStorage.removeItem(STORAGE_KEYS.ACTIVE_USER);
+      this.notify();
+      return;
+    }
 
+    if (!user) {
+      localStorage.removeItem(STORAGE_KEYS.ACTIVE_USER);
+      this.notify();
+      return;
+    }
+
+    const { password: _removedPassword, ...safeUser } = user;
+    setStored(STORAGE_KEYS.ACTIVE_USER, safeUser);
     this.notify();
   }
 
   public authenticate(
     identifier: string,
-    password?: string
+    _password?: string
   ): User | null {
-    const clean =
-      identifier
-        .trim()
-        .toLowerCase();
-
-    const user =
-      this.users.find(
-        u =>
-          (
-            u.username
-              ?.toLowerCase() ===
-              clean ||
-            u.email
-              .toLowerCase() ===
-              clean
-          ) &&
-          u.isActive
-      );
-
-    if (!user) {
-      return null;
-    }
-
-    if (
-      user.password &&
-      password &&
-      user.password !== password
-    ) {
-      return null;
-    }
-
-    this.setActiveUser(user);
-
-    return user;
+    const clean = identifier.trim().toLowerCase();
+    const user = this.users.find(
+      u => !isHiddenUserRecord(u) && u.email?.toLowerCase() === clean && u.isActive
+    );
+    return user || null;
   }
 
   public addUser(
@@ -2688,62 +2823,50 @@ export class StorageService {
     currentUser: User,
     forcedId?: string
   ): User {
-    const id =
-      forcedId ||
-      `usr-${Date.now()}`;
+    const normalizedEmail = (data.email || '').trim().toLowerCase();
+    if (!normalizedEmail || isHiddenEmail(normalizedEmail)) {
+      throw new Error('Invalid email');
+    }
+
+    const id = (forcedId || normalizedEmail).trim().toLowerCase();
+    const { password: _removedPassword, isHidden: _removedHidden, ...safeData } = data;
+    const derivedUsername =
+      safeData.username?.trim().toLowerCase() ||
+      normalizedEmail.split('@')[0] ||
+      normalizedEmail;
 
     const newUser: User = {
-  ...data,
+      ...safeData,
+      id,
+      email: normalizedEmail,
+      username: derivedUsername,
+      role: safeData.role === UserRole.SUPER_ADMIN ? UserRole.ADMIN : safeData.role,
+      isActive: safeData.isActive !== false
+    };
 
-  id,
-
-  username:
-    data.username
-      .trim()
-      .toLowerCase(),
-
-  password:
-    data.password || '123',
-
-  // New users are visible by default unless marked hidden
-  isHidden: isHiddenFlag(data.isHidden)
-};
-
-    this.users = [
-      ...this.users,
-      newUser
-    ];
-
-    setStored(
-      STORAGE_KEYS.USERS,
-      this.users
+    const existingIdx = this.users.findIndex(
+      u => u.id.toLowerCase() === id || u.email?.toLowerCase() === normalizedEmail
     );
 
-    this.addNotification({
-      type: 'system',
+    if (existingIdx >= 0) {
+      this.users = this.users.map((u, idx) => (idx === existingIdx ? newUser : u));
+    } else {
+      this.users = [...this.users, newUser];
+    }
 
-      title:
-        `موظف جديد: ${newUser.name}`,
+    setStored(STORAGE_KEYS.USERS, this.users);
 
-      message:
-        `تم إنشاء حساب للموظف ` +
-        `${newUser.name} ` +
-        `في قسم (${newUser.department}) ` +
-        `باسم مستخدم ` +
-        `(${newUser.username})`,
-
-      date:
-        new Date()
-          .toISOString()
-          .split('T')[0],
-
-      isRead: false,
-
-      relatedEntityId:
-        newUser.id,
-
-      priority: 'medium'
-    });
+    if (!this.auditSuppressed) {
+      this.addNotification({
+        type: 'system',
+        title: `موظف جديد: ${newUser.name}`,
+        message: `تم إضافة الحساب (${newUser.email}) للموظف ${newUser.name} في قسم (${newUser.department})`,
+        date: new Date().toISOString().split('T')[0],
+        isRead: false,
+        relatedEntityId: newUser.id,
+        priority: 'medium'
+      });
+    }
 
     this.logAudit(
       currentUser.id,
@@ -2752,10 +2875,7 @@ export class StorageService {
       'User',
       newUser.id,
       newUser.name,
-      `تم إنشاء مستخدم جديد: ` +
-      `${newUser.name} ` +
-      `اسم مستخدم (${newUser.username}) ` +
-      `تخصص (${newUser.department})`
+      `تم إضافة حساب مصرح له: ${newUser.name} (${newUser.email}) - قسم (${newUser.department})`
     );
 
     this.notify();
@@ -2768,58 +2888,45 @@ export class StorageService {
     updates: Partial<User>,
     currentUser: User
   ): void {
-    const user =
-      this.users.find(
-        u => u.id === id
-      );
-
-    if (!user) return;
-
-    if (updates.username) {
-      updates.username =
-        updates.username
-          .trim()
-          .toLowerCase();
-    }
-
-    const updatedUser = {
-      ...user,
-      ...updates
-    };
-
-    this.users =
-      this.users.map(
-        u =>
-          u.id === id
-            ? updatedUser
-            : u
-      );
-
-    setStored(
-      STORAGE_KEYS.USERS,
-      this.users
+    const normalizedId = id.trim().toLowerCase();
+    const user = this.users.find(
+      u => u.id.toLowerCase() === normalizedId || u.email?.toLowerCase() === normalizedId
     );
 
-    const activeStored =
-      getStored<User | null>(
-        STORAGE_KEYS.ACTIVE_USER,
-        null
-      );
+    if (!user || isHiddenUserRecord(user)) return;
 
+    const { password: _removedPassword, isHidden: _removedHidden, ...safeUpdates } = updates;
+
+    if (safeUpdates.email) {
+      safeUpdates.email = safeUpdates.email.trim().toLowerCase();
+    }
+    if (safeUpdates.username) {
+      safeUpdates.username = safeUpdates.username.trim().toLowerCase();
+    }
+    if (safeUpdates.role === UserRole.SUPER_ADMIN) {
+      safeUpdates.role = UserRole.ADMIN;
+    }
+
+    const updatedUser: User = {
+      ...user,
+      ...safeUpdates
+    };
+
+    this.users = this.users.map(u =>
+      u.id === user.id ? updatedUser : u
+    );
+
+    setStored(STORAGE_KEYS.USERS, this.users);
+
+    const activeStored = getStored<User | null>(STORAGE_KEYS.ACTIVE_USER, null);
     if (
       activeStored &&
       (
-        activeStored.id === id ||
-        activeStored.username
-          ?.toLowerCase() ===
-          user.username
-            .toLowerCase()
+        activeStored.id.toLowerCase() === user.id.toLowerCase() ||
+        activeStored.email?.toLowerCase() === user.email?.toLowerCase()
       )
     ) {
-      setStored(
-        STORAGE_KEYS.ACTIVE_USER,
-        updatedUser
-      );
+      setStored(STORAGE_KEYS.ACTIVE_USER, updatedUser);
     }
 
     this.logAudit(
@@ -2827,11 +2934,9 @@ export class StorageService {
       currentUser.name,
       AuditAction.UPDATE,
       'User',
-      id,
+      user.id,
       updatedUser.name,
-      `تم تحديث بيانات المستخدم: ` +
-      `${updatedUser.name} ` +
-      `(${updatedUser.username})`
+      `تم تحديث بيانات وصلاحيات الموظف: ${updatedUser.name} (${updatedUser.email})`
     );
 
     this.notify();
@@ -2841,86 +2946,47 @@ export class StorageService {
     id: string,
     currentUser: User
   ): boolean {
-    const user =
-      this.users.find(
-        u => u.id === id
-      );
-
-    if (!user) {
-      return false;
-    }
-
-    if (
-      user.role ===
-        UserRole.SUPER_ADMIN &&
-      this.users.filter(
-        u =>
-          u.role ===
-          UserRole.SUPER_ADMIN
-      ).length <= 1
-    ) {
-      return false;
-    }
-
-    this.users =
-      this.users.filter(
-        u => u.id !== id
-      );
-
-    setStored(
-      STORAGE_KEYS.USERS,
-      this.users
+    const normalizedId = id.trim().toLowerCase();
+    const user = this.users.find(
+      u => u.id.toLowerCase() === normalizedId || u.email?.toLowerCase() === normalizedId
     );
 
-    const activeStored =
-      getStored<User | null>(
-        STORAGE_KEYS.ACTIVE_USER,
-        null
-      );
-
-    if (
-      activeStored &&
-      activeStored.id === id
-    ) {
-      setStored(
-        STORAGE_KEYS.ACTIVE_USER,
-        null
-      );
+    if (!user || isHiddenUserRecord(user)) {
+      return false;
     }
 
-    this.addNotification({
-      type: 'system',
+    if (user.email?.toLowerCase() === PRIMARY_ADMIN_EMAIL) {
+      return false;
+    }
 
-      title:
-        `حذف مستخدم: ${user.name}`,
+    this.users = this.users.filter(u => u.id !== user.id);
+    setStored(STORAGE_KEYS.USERS, this.users);
 
-      message:
-        `تم حذف حساب المستخدم ` +
-        `${user.name} من النظام`,
+    const activeStored = getStored<User | null>(STORAGE_KEYS.ACTIVE_USER, null);
+    if (activeStored && activeStored.id.toLowerCase() === user.id.toLowerCase()) {
+      localStorage.removeItem(STORAGE_KEYS.ACTIVE_USER);
+    }
 
-      date:
-        new Date()
-          .toISOString()
-          .split('T')[0],
-
-      isRead: false,
-
-      relatedEntityId:
-        id,
-
-      priority: 'high'
-    });
+    if (!this.auditSuppressed) {
+      this.addNotification({
+        type: 'system',
+        title: `إزالة حساب: ${user.name}`,
+        message: `تم إزالة صلاحية الدخول للحساب (${user.email}) من المنصة`,
+        date: new Date().toISOString().split('T')[0],
+        isRead: false,
+        relatedEntityId: user.id,
+        priority: 'high'
+      });
+    }
 
     this.logAudit(
       currentUser.id,
       currentUser.name,
       AuditAction.DELETE,
       'User',
-      id,
+      user.id,
       user.name,
-      `تم حذف حساب المستخدم: ` +
-      `${user.name} ` +
-      `(${user.username})`
+      `تم إزالة حساب الموظف: ${user.name} (${user.email})`
     );
 
     this.notify();
@@ -2928,26 +2994,12 @@ export class StorageService {
     return true;
   }
 
-  public resetUserPassword(
-    id: string,
-    newPass: string,
-    currentUser: User
-  ): void {
-    this.updateUser(
-      id,
-      {
-        password: newPass
-      },
-      currentUser
-    );
-  }
-
   // =========================================================
   // Audit Logs
   // =========================================================
 
   public getAuditLogs(): AuditLogItem[] {
-    return [...this.auditLogs];
+    return this.auditLogs.filter(log => !isHiddenAuditRecord(log));
   }
 
   // =========================================================
@@ -3531,111 +3583,145 @@ export class StorageService {
   // NEW: Audit Logs Real-time Merge
   // =========================================================
 
+  public replaceRemoteCollection(
+    collectionName: string,
+    items: any[]
+  ): void {
+    const safeItems = Array.isArray(items) ? items : [];
+    switch (collectionName) {
+      case 'students':
+        this.students = safeItems;
+        setStored(STORAGE_KEYS.STUDENTS, this.students);
+        break;
+      case 'teachers':
+        this.teachers = safeItems;
+        setStored(STORAGE_KEYS.TEACHERS, this.teachers);
+        break;
+      case 'subjects':
+        this.subjects = safeItems;
+        setStored(STORAGE_KEYS.SUBJECTS, this.subjects);
+        break;
+      case 'rooms':
+        this.rooms = safeItems;
+        setStored(STORAGE_KEYS.ROOMS, this.rooms);
+        break;
+      case 'assignments':
+        this.assignments = safeItems;
+        setStored(STORAGE_KEYS.ASSIGNMENTS, this.assignments);
+        break;
+      case 'contracts':
+        this.contracts = safeItems;
+        setStored(STORAGE_KEYS.CONTRACTS, this.contracts);
+        break;
+      case 'sessions':
+        this.sessions = safeItems;
+        setStored(STORAGE_KEYS.SESSIONS, this.sessions);
+        break;
+      case 'attendance':
+        this.attendance = safeItems;
+        setStored(STORAGE_KEYS.ATTENDANCE, this.attendance);
+        break;
+      case 'payments':
+        this.payments = safeItems;
+        setStored(STORAGE_KEYS.PAYMENTS, this.payments);
+        break;
+      case 'teacherPayments':
+        this.teacherPayments = safeItems;
+        setStored(STORAGE_KEYS.TEACHER_PAYMENTS, this.teacherPayments);
+        break;
+      case 'notifications':
+        this.notifications = safeItems;
+        setStored(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
+        break;
+      case 'announcements':
+        this.announcements = [...safeItems].sort((a: Announcement, b: Announcement) =>
+          (b.createdAt || '').localeCompare(a.createdAt || '')
+        );
+        setStored(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements);
+        break;
+      case 'auditLogs':
+        this.auditLogs = safeItems.filter(log => !isHiddenAuditRecord(log));
+        setStored(STORAGE_KEYS.AUDIT_LOGS, this.auditLogs);
+        break;
+      case 'users':
+        this.replaceRemoteUsers(safeItems);
+        return;
+      default:
+        return;
+    }
+    this.notify();
+  }
+
   public mergeRemoteAuditLogs(
     remoteAuditLogs: AuditLogItem[]
   ): void {
-    if (
-      !remoteAuditLogs ||
-      remoteAuditLogs.length === 0
-    ) {
-      return;
+    this.replaceRemoteCollection('auditLogs', remoteAuditLogs || []);
+  }
+
+  public replaceRemoteUsers(
+    remoteUsers: User[]
+  ): void {
+    const map = new Map<string, User>();
+
+    (remoteUsers || []).forEach(remote => {
+      if (isHiddenUserRecord(remote)) {
+        return;
+      }
+
+      const normalizedEmail = (remote.email || remote.id || '')
+        .trim()
+        .toLowerCase();
+
+      if (!normalizedEmail || !normalizedEmail.includes('@') || isHiddenEmail(normalizedEmail)) {
+        return;
+      }
+
+      const normalizedUsername = (
+        remote.username ||
+        normalizedEmail.split('@')[0] ||
+        normalizedEmail
+      )
+        .trim()
+        .toLowerCase();
+
+      const normalizedRoleStr =
+        typeof remote.role === 'string' ? remote.role.trim().toUpperCase() : '';
+
+      const role = Object.values(UserRole).includes(normalizedRoleStr as UserRole)
+        ? (normalizedRoleStr as UserRole) === UserRole.SUPER_ADMIN
+          ? UserRole.ADMIN
+          : (normalizedRoleStr as UserRole)
+        : UserRole.RECEPTION;
+
+      const { password: _removedPassword, isHidden: _removedHidden, ...cleanRemote } = remote;
+
+      map.set(normalizedEmail, {
+        ...cleanRemote,
+        id: normalizedEmail,
+        name: cleanRemote.name || normalizedUsername || 'موظف',
+        username: normalizedUsername,
+        email: normalizedEmail,
+        role,
+        department: cleanRemote.department || 'إدارة',
+        phone: cleanRemote.phone || '',
+        isActive: !isInactiveFlag(cleanRemote.isActive)
+      });
+    });
+
+    // Always ensure the primary visible admin exists locally
+    if (!map.has(PRIMARY_ADMIN_EMAIL) && initialUsers[0]) {
+      map.set(PRIMARY_ADMIN_EMAIL, { ...initialUsers[0] });
     }
 
-    const map =
-      new Map<
-        string,
-        AuditLogItem
-      >();
-
-    this.auditLogs.forEach(
-      log =>
-        map.set(
-          log.id,
-          log
-        )
-    );
-
-    remoteAuditLogs.forEach(
-      log =>
-        map.set(
-          log.id,
-          log
-        )
-    );
-
-    this.auditLogs =
-      Array.from(
-        map.values()
-      );
-
-    setStored(
-      STORAGE_KEYS.AUDIT_LOGS,
-      this.auditLogs
-    );
-
+    this.users = Array.from(map.values());
+    setStored(STORAGE_KEYS.USERS, this.users);
     this.notify();
   }
 
   public mergeRemoteUsers(
     remoteUsers: User[]
   ): void {
-    if (!remoteUsers || remoteUsers.length === 0) {
-      return;
-    }
-
-    const map = new Map<string, User>();
-
-    this.users.forEach(u => {
-      map.set(u.id, u);
-    });
-
-    remoteUsers.forEach(remote => {
-      const normalizedRemoteUsername = (
-        remote.username ||
-        (remote.email ? remote.email.split('@')[0] : '') ||
-        remote.id
-      )
-        .trim()
-        .toLowerCase();
-
-      // Remove duplicate non-UID local placeholder with same username if remote has real UID
-      for (const [existingId, existingUser] of map.entries()) {
-        if (
-          existingId !== remote.id &&
-          existingId.startsWith('usr-') &&
-          existingUser.username?.toLowerCase() === normalizedRemoteUsername
-        ) {
-          map.delete(existingId);
-        }
-      }
-
-      const existing = map.get(remote.id);
-      const normalizedRoleStr =
-        typeof remote.role === 'string' ? remote.role.trim().toUpperCase() : '';
-
-      map.set(remote.id, {
-        ...existing,
-        ...remote,
-        id: remote.id,
-        name: remote.name || existing?.name || 'موظف',
-        username: normalizedRemoteUsername,
-        email: remote.email || existing?.email || `${normalizedRemoteUsername}@theway.local`,
-        role: Object.values(UserRole).includes(normalizedRoleStr as UserRole)
-          ? (normalizedRoleStr as UserRole)
-          : existing?.role || UserRole.RECEPTION,
-        department: remote.department || existing?.department || 'إدارة',
-        phone: remote.phone || existing?.phone || '',
-        password: remote.password || existing?.password || '••••••',
-        isActive: !isInactiveFlag(remote.isActive),
-        isHidden:
-          normalizedRemoteUsername === 'hesham' ||
-          isHiddenFlag(remote.isHidden)
-      });
-    });
-
-    this.users = Array.from(map.values());
-    setStored(STORAGE_KEYS.USERS, this.users);
-    this.notify();
+    this.replaceRemoteUsers(remoteUsers || []);
   }
 
   public mergeRemoteSettings(
@@ -3654,6 +3740,29 @@ export class StorageService {
     };
 
     setStored(STORAGE_KEYS.SETTINGS, this.settings);
+    this.notify();
+  }
+
+  public getAnnouncements(): Announcement[] {
+    return [...this.announcements].sort((a, b) =>
+      (b.createdAt || '').localeCompare(a.createdAt || '')
+    );
+  }
+
+  public saveAnnouncementLocal(announcement: Announcement): void {
+    const idx = this.announcements.findIndex(a => a.id === announcement.id);
+    if (idx >= 0) {
+      this.announcements[idx] = announcement;
+    } else {
+      this.announcements = [announcement, ...this.announcements];
+    }
+    setStored(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements);
+    this.notify();
+  }
+
+  public deleteAnnouncementLocal(id: string): void {
+    this.announcements = this.announcements.filter(a => a.id !== id);
+    setStored(STORAGE_KEYS.ANNOUNCEMENTS, this.announcements);
     this.notify();
   }
 }

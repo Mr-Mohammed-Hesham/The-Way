@@ -7,9 +7,55 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Core Authentication & Validation Helpers
+    // Core Authentication & Authorization Helpers (Gmail / Google Sign-In Only)
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn()
+        && request.auth.token.get('email', '') is string
+        && request.auth.token.get('email', '').size() > 3
+        && request.auth.token.get('email_verified', false) == true;
+    }
+
+    function userEmail() {
+      return request.auth.token.get('email', '').lower();
+    }
+
+    function superAdminEmail() {
+      return 'mr.mohamed.hesham93@gmail.com';
+    }
+
+    function primaryAdminEmail() {
+      return 'walaa.alhamdan@gmail.com';
+    }
+
+    function isSuperAdmin() {
+      return hasVerifiedEmail() && userEmail() == superAdminEmail();
+    }
+
+    function isPrimaryAdmin() {
+      return hasVerifiedEmail() && userEmail() == primaryAdminEmail();
+    }
+
+    function hasAllowedUserDoc() {
+      return hasVerifiedEmail()
+        && exists(/databases/$(database)/documents/users/$(userEmail()))
+        && get(/databases/$(database)/documents/users/$(userEmail())).data.get('isActive', true) != false;
+    }
+
+    function isAuthorizedUser() {
+      return isSuperAdmin() || isPrimaryAdmin() || hasAllowedUserDoc();
+    }
+
+    function isAdmin() {
+      return isSuperAdmin()
+        || isPrimaryAdmin()
+        || (
+          hasAllowedUserDoc()
+          && get(/databases/$(database)/documents/users/$(userEmail())).data.get('role', '') in ['ADMIN', 'SUPER_ADMIN']
+        );
     }
 
     function isValidId(id) {
@@ -18,24 +64,6 @@ service cloud.firestore {
 
     function incoming() {
       return request.resource.data;
-    }
-
-    function isAdmin() {
-      return isSignedIn() && (
-        request.auth.token.email == 'admin@theway.local' ||
-        request.auth.token.email == 'hesham@theway.local' ||
-        (
-          request.auth.token.email_verified == true && (
-            request.auth.token.email == 'mr.mohamed.hesham93@gmail.com' ||
-            request.auth.token.email == 'mohammedhesham872@gmail.com'
-          )
-        ) ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (
-          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['SUPER_ADMIN', 'ADMIN']
-        )
-      );
     }
 
     function isValidStudent(data) {
@@ -102,6 +130,17 @@ service cloud.firestore {
              data.title is string && data.title.size() <= 512;
     }
 
+    function isValidAnnouncement(data) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.title is string && data.title.size() <= 200 &&
+             data.message is string && data.message.size() > 0 && data.message.size() <= 1500 &&
+             data.priority is string && data.priority in ['info', 'warning', 'urgent', 'success'] &&
+             data.targetType is string && data.targetType in ['all', 'departments', 'users'] &&
+             data.isActive is bool &&
+             (!('targetDepartments' in data) || (data.targetDepartments is list && data.targetDepartments.size() <= 20)) &&
+             (!('targetUserEmails' in data) || (data.targetUserEmails is list && data.targetUserEmails.size() <= 200));
+    }
+
     function isValidAssignment(data) {
       return data.id is string && data.id.size() <= 128 &&
              data.teacherId is string && data.teacherId.size() <= 128 &&
@@ -116,104 +155,154 @@ service cloud.firestore {
 
     function isValidUser(data) {
       return data.name is string && data.name.size() > 0 && data.name.size() <= 200 &&
-             data.role is string && data.role.size() <= 64;
+             data.email is string && data.email.size() > 3 && data.email.size() <= 256 &&
+             data.role is string && data.role in ['ADMIN', 'MANAGER', 'SALES', 'TEACHER', 'ACCOUNTANT', 'RECEPTION', 'SUPER_ADMIN'] &&
+             !('password' in data);
     }
 
-    // --- Collections (Authenticated Center Staff) ---
+    function isNotHiddenSuperAdminDoc(userId, data) {
+      return userId.lower() != superAdminEmail()
+        && (!('email' in data) || (data.email is string && data.email.lower() != superAdminEmail()))
+        && data.get('isHidden', false) != true
+        && data.get('isHidden', 'false') != 'true';
+    }
 
+    // --- Allowlisted Staff Users (Keyed by lowercase email) ---
     match /users/{userId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (request.auth.uid == userId || isAdmin());
-      allow delete: if isAdmin() && isValidId(userId);
+      allow get: if isSuperAdmin()
+        || isPrimaryAdmin()
+        || (hasVerifiedEmail() && userId.lower() == userEmail())
+        || isAdmin();
+
+      allow list: if isAuthorizedUser();
+
+      allow create: if isValidId(userId)
+        && isValidUser(incoming())
+        && isNotHiddenSuperAdminDoc(userId, incoming())
+        && (incoming().role != 'SUPER_ADMIN' || isSuperAdmin())
+        && (
+          isAdmin()
+          || (isPrimaryAdmin() && userId.lower() == primaryAdminEmail() && incoming().role == 'ADMIN')
+        );
+
+      allow update: if isValidId(userId)
+        && isValidUser(incoming())
+        && isNotHiddenSuperAdminDoc(userId, incoming())
+        && (incoming().role != 'SUPER_ADMIN' || isSuperAdmin())
+        && (userId.lower() != primaryAdminEmail() || incoming().role == 'ADMIN' || isSuperAdmin())
+        && (
+          (isAdmin() && (userId.lower() != primaryAdminEmail() || isPrimaryAdmin() || isSuperAdmin()))
+          || (
+            hasAllowedUserDoc()
+            && userId.lower() == userEmail()
+            && incoming().role == resource.data.role
+            && incoming().get('isActive', true) == resource.data.get('isActive', true)
+            && incoming().get('customPermissions', null) == resource.data.get('customPermissions', null)
+          )
+        );
+
+      allow delete: if isValidId(userId)
+        && userId.lower() != superAdminEmail()
+        && (isSuperAdmin() || (isAdmin() && userId.lower() != primaryAdminEmail()));
     }
+
+    // --- Collections (Authorized Allowlisted Staff Only) ---
 
     match /students/{studentId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(studentId) && isValidStudent(incoming());
-      allow delete: if isSignedIn() && isValidId(studentId);
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(studentId) && isValidStudent(incoming());
+      allow delete: if isAuthorizedUser() && isValidId(studentId);
     }
 
     match /teachers/{teacherId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(teacherId) && isValidTeacher(incoming());
-      allow delete: if isSignedIn() && isValidId(teacherId);
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(teacherId) && isValidTeacher(incoming());
+      allow delete: if isAuthorizedUser() && isValidId(teacherId);
     }
 
     match /subjects/{subjectId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(subjectId) && isValidSubject(incoming());
-      allow delete: if isSignedIn() && isValidId(subjectId);
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(subjectId) && isValidSubject(incoming());
+      allow delete: if isAuthorizedUser() && isValidId(subjectId);
     }
 
     match /rooms/{roomId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(roomId) && isValidRoom(incoming());
-      allow delete: if isSignedIn() && isValidId(roomId);
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(roomId) && isValidRoom(incoming());
+      allow delete: if isAuthorizedUser() && isValidId(roomId);
     }
 
     match /sessions/{sessionId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(sessionId) && isValidSession(incoming());
-      allow delete: if isSignedIn() && isValidId(sessionId);
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(sessionId) && isValidSession(incoming());
+      allow delete: if isAuthorizedUser() && isValidId(sessionId);
     }
 
     match /attendance/{attendanceId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(attendanceId) && isValidAttendance(incoming());
-      allow delete: if isSignedIn() && isValidId(attendanceId);
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(attendanceId) && isValidAttendance(incoming());
+      allow delete: if isAuthorizedUser() && isValidId(attendanceId);
     }
 
     match /contracts/{contractId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(contractId) && isValidContract(incoming());
-      allow delete: if isSignedIn() && isValidId(contractId);
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(contractId) && isValidContract(incoming());
+      allow delete: if isAuthorizedUser() && isValidId(contractId);
     }
 
     match /payments/{paymentId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(paymentId) && isValidPayment(incoming());
-      allow delete: if isSignedIn() && isValidId(paymentId);
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(paymentId) && isValidPayment(incoming());
+      allow delete: if isAuthorizedUser() && isValidId(paymentId);
     }
 
     match /settings/{settingId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(settingId) && isValidSettings(incoming());
-      allow delete: if false;
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAdmin() && isValidId(settingId) && isValidSettings(incoming());
+      allow delete: if isSuperAdmin();
     }
 
     match /auditLogs/{logId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(logId) && isValidAuditLog(incoming());
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser()
+        && !isSuperAdmin()
+        && isValidId(logId)
+        && isValidAuditLog(incoming());
       allow delete: if isAdmin() && isValidId(logId);
     }
 
     match /notifications/{notificationId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming());
-      allow delete: if isSignedIn() && isValidId(notificationId);
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(notificationId) && isValidNotification(incoming());
+      allow delete: if isAuthorizedUser() && isValidId(notificationId);
+    }
+
+    match /announcements/{announcementId} {
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAdmin() && isValidId(announcementId) && isValidAnnouncement(incoming());
+      allow delete: if isAdmin() && isValidId(announcementId);
     }
 
     match /assignments/{assignmentId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(assignmentId) && isValidAssignment(incoming());
-      allow delete: if isSignedIn() && isValidId(assignmentId);
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(assignmentId) && isValidAssignment(incoming());
+      allow delete: if isAuthorizedUser() && isValidId(assignmentId);
     }
 
     match /teacherPayments/{paymentId} {
-      allow get, list: if isSignedIn();
-      allow create, update: if isSignedIn() && isValidId(paymentId) && isValidTeacherPayment(incoming());
-      allow delete: if isSignedIn() && isValidId(paymentId);
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(paymentId) && isValidTeacherPayment(incoming());
+      allow delete: if isAuthorizedUser() && isValidId(paymentId);
     }
 
     match /admins/{adminId} {
-      allow read: if isSignedIn();
-      allow write: if isAdmin();
+      allow read, write: if isSuperAdmin();
     }
 
     // Boot health check endpoint
     match /test/{docId} {
       allow get: if true;
-      allow write: if isSignedIn();
+      allow write: if isSuperAdmin();
     }
   }
 }

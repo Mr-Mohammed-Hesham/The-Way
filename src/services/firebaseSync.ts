@@ -15,7 +15,8 @@ import {
   firebaseConfig
 } from './firebase';
 
-import { StorageService } from './storageService';
+import { StorageService, isHiddenEmail } from './storageService';
+import { initialSettings, initialUsers, PRIMARY_ADMIN_EMAIL } from '../data/initialData';
 
 import {
   Student,
@@ -29,6 +30,7 @@ import {
   Payment,
   TeacherPayment,
   NotificationItem,
+  Announcement,
   AuditLogItem,
   CenterSettings,
   User
@@ -207,27 +209,6 @@ class FirebaseSyncService {
       StorageService.getInstance();
 
     try {
-      const [existingStudentsSnap, existingUsersSnap] = await Promise.all([
-        getDocs(collection(db, 'students')).catch(err => {
-          this.reportListenerError(err, OperationType.LIST, 'students');
-          throw err;
-        }),
-        getDocs(collection(db, 'users')).catch(err => {
-          this.reportListenerError(err, OperationType.LIST, 'users');
-          throw err;
-        })
-      ]);
-
-      if (
-        existingStudentsSnap.empty &&
-        existingUsersSnap.empty
-      ) {
-        console.info(
-          'Seeding initial training center data to Firebase Firestore...'
-        );
-        await this.seedAllToFirestore(storage);
-      }
-
       this.attachCollectionListeners(storage);
 
       this.updateStatus({
@@ -287,6 +268,7 @@ class FirebaseSyncService {
         paymentsSnap,
         teacherPaymentsSnap,
         notificationsSnap,
+        announcementsSnap,
         auditLogsSnap
       ] = await Promise.all([
         getDocs(collection(db, 'users')),
@@ -301,25 +283,27 @@ class FirebaseSyncService {
         getDocs(collection(db, 'payments')),
         getDocs(collection(db, 'teacherPayments')),
         getDocs(collection(db, 'notifications')),
+        getDocs(collection(db, 'announcements')),
         getDocs(collection(db, 'auditLogs'))
       ]);
 
       const mapWithId = <T extends { id: string }>(snap: typeof studentsSnap): T[] =>
         snap.docs.map(d => ({ ...(d.data() as T), id: d.data().id || d.id }));
 
-      storage.mergeRemoteUsers(mapWithId<User>(usersSnap as any));
-      storage.mergeRemoteStudents(mapWithId<Student>(studentsSnap));
-      storage.mergeRemoteTeachers(mapWithId<Teacher>(teachersSnap as any));
-      storage.mergeRemoteSubjects(mapWithId<Subject>(subjectsSnap as any));
-      storage.mergeRemoteRooms(mapWithId<Room>(roomsSnap as any));
-      storage.mergeRemoteAssignments(mapWithId<TeacherAssignment>(assignmentsSnap as any));
-      storage.mergeRemoteContracts(mapWithId<Contract>(contractsSnap as any));
-      storage.mergeRemoteSessions(mapWithId<Session>(sessionsSnap as any));
-      storage.mergeRemoteAttendance(mapWithId<AttendanceRecord>(attendanceSnap as any));
-      storage.mergeRemotePayments(mapWithId<Payment>(paymentsSnap as any));
-      storage.mergeRemoteTeacherPayments(mapWithId<TeacherPayment>(teacherPaymentsSnap as any));
-      storage.mergeRemoteNotifications(mapWithId<NotificationItem>(notificationsSnap as any));
-      storage.mergeRemoteAuditLogs(mapWithId<AuditLogItem>(auditLogsSnap as any));
+      storage.replaceRemoteCollection('users', mapWithId<User>(usersSnap as any));
+      storage.replaceRemoteCollection('students', mapWithId<Student>(studentsSnap));
+      storage.replaceRemoteCollection('teachers', mapWithId<Teacher>(teachersSnap as any));
+      storage.replaceRemoteCollection('subjects', mapWithId<Subject>(subjectsSnap as any));
+      storage.replaceRemoteCollection('rooms', mapWithId<Room>(roomsSnap as any));
+      storage.replaceRemoteCollection('assignments', mapWithId<TeacherAssignment>(assignmentsSnap as any));
+      storage.replaceRemoteCollection('contracts', mapWithId<Contract>(contractsSnap as any));
+      storage.replaceRemoteCollection('sessions', mapWithId<Session>(sessionsSnap as any));
+      storage.replaceRemoteCollection('attendance', mapWithId<AttendanceRecord>(attendanceSnap as any));
+      storage.replaceRemoteCollection('payments', mapWithId<Payment>(paymentsSnap as any));
+      storage.replaceRemoteCollection('teacherPayments', mapWithId<TeacherPayment>(teacherPaymentsSnap as any));
+      storage.replaceRemoteCollection('notifications', mapWithId<NotificationItem>(notificationsSnap as any));
+      storage.replaceRemoteCollection('announcements', mapWithId<Announcement>(announcementsSnap as any));
+      storage.replaceRemoteCollection('auditLogs', mapWithId<AuditLogItem>(auditLogsSnap as any));
 
       if (!this.isInitialized) {
         this.isInitialized = true;
@@ -380,369 +364,47 @@ class FirebaseSyncService {
       )
     );
 
-    /*
-     * USERS (Staff & System Accounts)
-     */
-    const usersPath = 'users';
-    this.unsubscribers.push(
-      onSnapshot(
-        collection(db, usersPath),
-        snapshot => {
-          const remoteUsers = snapshot.docs.map(document => ({
-            ...(document.data() as User),
-            id: document.data().id || document.id
-          }));
+    const watchedCollections = [
+      'users',
+      'students',
+      'teachers',
+      'subjects',
+      'rooms',
+      'assignments',
+      'contracts',
+      'sessions',
+      'attendance',
+      'payments',
+      'teacherPayments',
+      'notifications',
+      'announcements',
+      'auditLogs'
+    ];
 
-          if (remoteUsers.length > 0) {
-            storage.mergeRemoteUsers(remoteUsers);
+    watchedCollections.forEach(collectionName => {
+      this.unsubscribers.push(
+        onSnapshot(
+          collection(db, collectionName),
+          snapshot => {
+            if (!snapshot.metadata.fromCache || !snapshot.empty) {
+              const items = snapshot.docs.map(document => ({
+                ...document.data(),
+                id: (document.data() as any)?.id || document.id
+              }));
+              storage.replaceRemoteCollection(collectionName, items);
+            }
+            markHealthy();
+          },
+          error => {
+            this.reportListenerError(
+              error,
+              OperationType.LIST,
+              collectionName
+            );
           }
-          markHealthy();
-        },
-        error => {
-          this.reportListenerError(
-            error,
-            OperationType.LIST,
-            usersPath
-          );
-        }
-      )
-    );
-
-    /*
-     * STUDENTS
-     */
-    const studentsPath = 'students';
-    this.unsubscribers.push(
-      onSnapshot(
-        collection(db, studentsPath),
-        snapshot => {
-          const remoteStudents = snapshot.docs.map(document => ({
-            ...(document.data() as Student),
-            id: document.data().id || document.id
-          }));
-
-          if (remoteStudents.length > 0) {
-            storage.mergeRemoteStudents(remoteStudents);
-          }
-          markHealthy();
-        },
-        error => {
-          this.reportListenerError(
-            error,
-            OperationType.LIST,
-            studentsPath
-          );
-        }
-      )
-    );
-
-    /*
-     * TEACHERS
-     */
-    const teachersPath = 'teachers';
-    this.unsubscribers.push(
-      onSnapshot(
-        collection(db, teachersPath),
-        snapshot => {
-          const remoteTeachers = snapshot.docs.map(document => ({
-            ...(document.data() as Teacher),
-            id: document.data().id || document.id
-          }));
-
-          if (remoteTeachers.length > 0) {
-            storage.mergeRemoteTeachers(remoteTeachers);
-          }
-          markHealthy();
-        },
-        error => {
-          this.reportListenerError(
-            error,
-            OperationType.LIST,
-            teachersPath
-          );
-        }
-      )
-    );
-
-    /*
-     * SUBJECTS
-     */
-    const subjectsPath = 'subjects';
-    this.unsubscribers.push(
-      onSnapshot(
-        collection(db, subjectsPath),
-        snapshot => {
-          const remoteSubjects = snapshot.docs.map(document => ({
-            ...(document.data() as Subject),
-            id: document.data().id || document.id
-          }));
-
-          if (remoteSubjects.length > 0) {
-            storage.mergeRemoteSubjects(remoteSubjects);
-          }
-          markHealthy();
-        },
-        error => {
-          this.reportListenerError(
-            error,
-            OperationType.LIST,
-            subjectsPath
-          );
-        }
-      )
-    );
-
-    /*
-     * ROOMS
-     */
-    const roomsPath = 'rooms';
-    this.unsubscribers.push(
-      onSnapshot(
-        collection(db, roomsPath),
-        snapshot => {
-          const remoteRooms = snapshot.docs.map(document => ({
-            ...(document.data() as Room),
-            id: document.data().id || document.id
-          }));
-
-          if (remoteRooms.length > 0) {
-            storage.mergeRemoteRooms(remoteRooms);
-          }
-          markHealthy();
-        },
-        error => {
-          this.reportListenerError(
-            error,
-            OperationType.LIST,
-            roomsPath
-          );
-        }
-      )
-    );
-
-    /*
-     * ASSIGNMENTS
-     */
-    const assignmentsPath = 'assignments';
-    this.unsubscribers.push(
-      onSnapshot(
-        collection(db, assignmentsPath),
-        snapshot => {
-          const remoteAssignments = snapshot.docs.map(document => ({
-            ...(document.data() as TeacherAssignment),
-            id: document.data().id || document.id
-          }));
-
-          if (remoteAssignments.length > 0) {
-            storage.mergeRemoteAssignments(remoteAssignments);
-          }
-          markHealthy();
-        },
-        error => {
-          this.reportListenerError(
-            error,
-            OperationType.LIST,
-            assignmentsPath
-          );
-        }
-      )
-    );
-
-    /*
-     * CONTRACTS
-     */
-    const contractsPath = 'contracts';
-    this.unsubscribers.push(
-      onSnapshot(
-        collection(db, contractsPath),
-        snapshot => {
-          const remoteContracts = snapshot.docs.map(document => ({
-            ...(document.data() as Contract),
-            id: document.data().id || document.id
-          }));
-
-          if (remoteContracts.length > 0) {
-            storage.mergeRemoteContracts(remoteContracts);
-          }
-          markHealthy();
-        },
-        error => {
-          this.reportListenerError(
-            error,
-            OperationType.LIST,
-            contractsPath
-          );
-        }
-      )
-    );
-
-    /*
-     * SESSIONS
-     */
-    const sessionsPath = 'sessions';
-    this.unsubscribers.push(
-      onSnapshot(
-        collection(db, sessionsPath),
-        snapshot => {
-          const remoteSessions = snapshot.docs.map(document => ({
-            ...(document.data() as Session),
-            id: document.data().id || document.id
-          }));
-
-          if (remoteSessions.length > 0) {
-            storage.mergeRemoteSessions(remoteSessions);
-          }
-          markHealthy();
-        },
-        error => {
-          this.reportListenerError(
-            error,
-            OperationType.LIST,
-            sessionsPath
-          );
-        }
-      )
-    );
-
-    /*
-     * ATTENDANCE
-     */
-    const attendancePath = 'attendance';
-    this.unsubscribers.push(
-      onSnapshot(
-        collection(db, attendancePath),
-        snapshot => {
-          const remoteAttendance = snapshot.docs.map(document => ({
-            ...(document.data() as AttendanceRecord),
-            id: document.data().id || document.id
-          }));
-
-          if (remoteAttendance.length > 0) {
-            storage.mergeRemoteAttendance(remoteAttendance);
-          }
-          markHealthy();
-        },
-        error => {
-          this.reportListenerError(
-            error,
-            OperationType.LIST,
-            attendancePath
-          );
-        }
-      )
-    );
-
-    /*
-     * PAYMENTS
-     */
-    const paymentsPath = 'payments';
-    this.unsubscribers.push(
-      onSnapshot(
-        collection(db, paymentsPath),
-        snapshot => {
-          const remotePayments = snapshot.docs.map(document => ({
-            ...(document.data() as Payment),
-            id: document.data().id || document.id
-          }));
-
-          if (remotePayments.length > 0) {
-            storage.mergeRemotePayments(remotePayments);
-          }
-          markHealthy();
-        },
-        error => {
-          this.reportListenerError(
-            error,
-            OperationType.LIST,
-            paymentsPath
-          );
-        }
-      )
-    );
-
-    /*
-     * TEACHER PAYMENTS
-     */
-    const teacherPaymentsPath = 'teacherPayments';
-    this.unsubscribers.push(
-      onSnapshot(
-        collection(db, teacherPaymentsPath),
-        snapshot => {
-          const remoteTeacherPayments = snapshot.docs.map(document => ({
-            ...(document.data() as TeacherPayment),
-            id: document.data().id || document.id
-          }));
-
-          if (remoteTeacherPayments.length > 0) {
-            storage.mergeRemoteTeacherPayments(remoteTeacherPayments);
-          }
-          markHealthy();
-        },
-        error => {
-          this.reportListenerError(
-            error,
-            OperationType.LIST,
-            teacherPaymentsPath
-          );
-        }
-      )
-    );
-
-    /*
-     * NOTIFICATIONS
-     */
-    const notificationsPath = 'notifications';
-    this.unsubscribers.push(
-      onSnapshot(
-        collection(db, notificationsPath),
-        snapshot => {
-          const remoteNotifications = snapshot.docs.map(document => ({
-            ...(document.data() as NotificationItem),
-            id: document.data().id || document.id
-          }));
-
-          if (remoteNotifications.length > 0) {
-            storage.mergeRemoteNotifications(remoteNotifications);
-          }
-          markHealthy();
-        },
-        error => {
-          this.reportListenerError(
-            error,
-            OperationType.LIST,
-            notificationsPath
-          );
-        }
-      )
-    );
-
-    /*
-     * AUDIT LOGS
-     */
-    const auditLogsPath = 'auditLogs';
-    this.unsubscribers.push(
-      onSnapshot(
-        collection(db, auditLogsPath),
-        snapshot => {
-          const remoteAuditLogs = snapshot.docs.map(document => ({
-            ...(document.data() as AuditLogItem),
-            id: document.data().id || document.id
-          }));
-
-          if (remoteAuditLogs.length > 0) {
-            storage.mergeRemoteAuditLogs(remoteAuditLogs);
-          }
-          markHealthy();
-        },
-        error => {
-          this.reportListenerError(
-            error,
-            OperationType.LIST,
-            auditLogsPath
-          );
-        }
-      )
-    );
+        )
+      );
+    });
   }
 
   /**
@@ -754,6 +416,15 @@ class FirebaseSyncService {
     collectionName: string,
     item: T
   ): Promise<void> {
+    if (
+      collectionName === 'auditLogs' &&
+      (StorageService.getInstance().isAuditSuppressed() ||
+        isHiddenEmail((item as any)?.userId) ||
+        isHiddenEmail((item as any)?.userName))
+    ) {
+      return;
+    }
+
     const docPath =
       `${collectionName}/${item.id}`;
 
@@ -998,6 +669,105 @@ class FirebaseSyncService {
             ? err.message
             : String(err)
       });
+    }
+  }
+
+  /**
+   * Completely wipes all Firestore business data and non-primary users so the
+   * client starts completely fresh with only walaa.alhamdan@gmail.com as ADMIN.
+   * Only callable by the hidden Super Admin account (enforced in Firestore rules & UI).
+   */
+  public async wipeAllDataForFreshStart(
+    storage: StorageService
+  ): Promise<{ deletedCount: number }> {
+    this.updateStatus({ isSyncing: true, error: null, isPermissionDenied: false });
+    let deletedCount = 0;
+
+    const collectionsToWipe = [
+      'students',
+      'teachers',
+      'subjects',
+      'rooms',
+      'assignments',
+      'contracts',
+      'sessions',
+      'attendance',
+      'payments',
+      'teacherPayments',
+      'notifications',
+      'announcements',
+      'auditLogs'
+    ];
+
+    try {
+      for (const colName of collectionsToWipe) {
+        const snap = await getDocs(collection(db, colName));
+        await Promise.all(
+          snap.docs.map(async d => {
+            await deleteDoc(doc(db, colName, d.id));
+            deletedCount += 1;
+          })
+        );
+      }
+
+      // Remove all legacy/other user docs while keeping only primary admin email doc
+      const usersSnap = await getDocs(collection(db, 'users'));
+      await Promise.all(
+        usersSnap.docs.map(async d => {
+          if (d.id.trim().toLowerCase() !== PRIMARY_ADMIN_EMAIL) {
+            await deleteDoc(doc(db, 'users', d.id));
+            deletedCount += 1;
+          }
+        })
+      );
+
+      const primaryAdminSeed = initialUsers[0];
+      if (primaryAdminSeed) {
+        await setDoc(
+          doc(db, 'users', PRIMARY_ADMIN_EMAIL),
+          sanitizeForFirestore({
+            id: PRIMARY_ADMIN_EMAIL,
+            name: primaryAdminSeed.name,
+            username: primaryAdminSeed.username,
+            email: PRIMARY_ADMIN_EMAIL,
+            role: primaryAdminSeed.role,
+            department: primaryAdminSeed.department,
+            departmentDescription: primaryAdminSeed.departmentDescription || '',
+            phone: '',
+            isActive: true,
+            createdAt: new Date().toISOString()
+          }),
+          { merge: false }
+        );
+      }
+
+      await setDoc(
+        doc(db, 'settings', 'center_config'),
+        sanitizeForFirestore({
+          ...initialSettings,
+          id: 'center_config'
+        }),
+        { merge: false }
+      );
+
+      storage.clearAllLocalData();
+
+      this.updateStatus({
+        isConnected: true,
+        isSyncing: false,
+        lastSyncedAt: new Date(),
+        error: null,
+        isPermissionDenied: false
+      });
+
+      return { deletedCount };
+    } catch (err) {
+      this.updateStatus({
+        isSyncing: false,
+        isPermissionDenied: isPermissionDeniedError(err),
+        error: err instanceof Error ? err.message : String(err)
+      });
+      throw err;
     }
   }
 }

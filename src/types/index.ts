@@ -255,6 +255,23 @@ export interface NotificationItem {
   priority: 'low' | 'medium' | 'high';
 }
 
+export type AnnouncementPriority = 'info' | 'warning' | 'urgent' | 'success';
+export type AnnouncementTargetType = 'all' | 'departments' | 'users';
+
+export interface Announcement {
+  id: string;
+  title: string;
+  message: string;
+  priority: AnnouncementPriority;
+  targetType: AnnouncementTargetType;
+  targetDepartments?: string[];
+  targetUserEmails?: string[];
+  isActive: boolean;
+  createdAt: string;
+  updatedAt?: string;
+  createdByName?: string;
+}
+
 export interface AuditLogItem {
   id: string;
   userId: string;

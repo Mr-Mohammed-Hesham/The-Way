@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { Modal } from '../../common/Modal';
+import { ConfirmModal } from '../../common/ConfirmModal';
 import { ViewOnlyBanner } from '../../common/ViewOnlyBanner';
 import { formatCurrency } from '../../../utils/formatters';
 
@@ -35,6 +36,7 @@ export const AssignmentsView: React.FC = () => {
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [assignmentToDeleteId, setAssignmentToDeleteId] = useState<string | null>(null);
 
   const [formData, setFormData] = useState({
     studentId: students[0]?.id || '',
@@ -155,8 +157,8 @@ export const AssignmentsView: React.FC = () => {
 
               <div className="flex justify-end pt-1 border-t border-slate-100">
                 <button
-                  onClick={() => deleteAssignment(asg.id)}
-                  className="text-rose-600 hover:bg-rose-50 px-2 py-1 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1"
+                  onClick={() => setAssignmentToDeleteId(asg.id)}
+                  className="text-rose-600 hover:bg-rose-50 px-2 py-1 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>إلغاء التعيين</span>
@@ -250,6 +252,22 @@ export const AssignmentsView: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      <ConfirmModal
+        isOpen={!!assignmentToDeleteId}
+        onClose={() => setAssignmentToDeleteId(null)}
+        title="تحذير: إلغاء تعيين المدرس"
+        message="هل أنت متأكد من رغبتك في إلغاء ربط هذا الطالب بالمدرس وحذف التعيين؟"
+        confirmLabel="نعم، إلغاء التعيين"
+        cancelLabel="تراجع"
+        type="danger"
+        onConfirm={() => {
+          if (assignmentToDeleteId) {
+            deleteAssignment(assignmentToDeleteId);
+            setAssignmentToDeleteId(null);
+          }
+        }}
+      />
     </div>
   );
 };

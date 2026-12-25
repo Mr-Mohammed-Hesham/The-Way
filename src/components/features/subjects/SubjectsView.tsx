@@ -33,6 +33,7 @@ export const SubjectsView: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [subjectToEdit, setSubjectToEdit] = useState<Subject | null>(null);
   const [subjectToDelete, setSubjectToDelete] = useState<Subject | null>(null);
+  const [isEditConfirmOpen, setIsEditConfirmOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
   const [formData, setFormData] = useState({
@@ -75,10 +76,18 @@ export const SubjectsView: React.FC = () => {
     if (!formData.name.trim()) return;
 
     if (subjectToEdit) {
-      updateSubject(subjectToEdit.id, formData);
-    } else {
-      addSubject(formData);
+      setIsEditConfirmOpen(true);
+      return;
     }
+
+    addSubject(formData);
+    setIsModalOpen(false);
+  };
+
+  const executeEditSubject = () => {
+    if (!subjectToEdit) return;
+    updateSubject(subjectToEdit.id, formData);
+    setIsEditConfirmOpen(false);
     setIsModalOpen(false);
   };
 
@@ -298,6 +307,18 @@ export const SubjectsView: React.FC = () => {
         confirmText="نعم، حذف المادة"
         cancelText="إلغاء"
         variant="danger"
+      />
+
+      {/* Edit Confirmation Modal */}
+      <ConfirmModal
+        isOpen={isEditConfirmOpen}
+        onClose={() => setIsEditConfirmOpen(false)}
+        onConfirm={executeEditSubject}
+        title="تأكيد تعديل بيانات المادة"
+        message={`هل أنت متأكد من حفظ التعديلات على المادة الدراسية «${formData.name || subjectToEdit?.name || ''}»؟`}
+        confirmText="نعم، حفظ التعديلات"
+        cancelText="مراجعة"
+        variant="warning"
       />
     </div>
   );

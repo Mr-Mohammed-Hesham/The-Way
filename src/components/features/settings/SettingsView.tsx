@@ -28,10 +28,10 @@ export const SettingsView: React.FC = () => {
     updateSettings,
     users,
     currentUser,
-    setCurrentUser,
+    isHiddenSuperAdmin,
+    wipeCloudData,
     exportData,
     importData,
-    resetData,
     addToast,
     cloudSyncStatus,
     syncWithFirebase
@@ -40,10 +40,18 @@ export const SettingsView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'general' | 'users' | 'backup'>('general');
   const [formSettings, setFormSettings] = useState(settings);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
+  const [isWipingCloud, setIsWipingCloud] = useState(false);
+  const [isSaveSettingsConfirmOpen, setIsSaveSettingsConfirmOpen] = useState(false);
+  const [pendingImportContent, setPendingImportContent] = useState<string | null>(null);
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    setIsSaveSettingsConfirmOpen(true);
+  };
+
+  const executeSaveSettings = () => {
     updateSettings(formSettings);
+    setIsSaveSettingsConfirmOpen(false);
     addToast({
       title: 'تم حفظ الإعدادات بنجاح',
       message: 'تم تطبيق الإعدادات العامة لمركز التعليم',
@@ -57,7 +65,7 @@ export const SettingsView: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `educenter_backup_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `the_way_backup_${new Date().toISOString().split('T')[0]}.json`;
     a.click();
     URL.revokeObjectURL(url);
 
@@ -75,22 +83,31 @@ export const SettingsView: React.FC = () => {
     const reader = new FileReader();
     reader.onload = event => {
       const content = event.target?.result as string;
-      const success = importData(content);
-      if (success) {
-        addToast({
-          title: 'تمت استعادة البيانات بنجاح ✓',
-          message: 'تم تحديث كافة السجلات من النسخة الاحتياطية',
-          type: 'success'
-        });
-      } else {
-        addToast({
-          title: 'فشل استيراد الملف',
-          message: 'الملف المرفوع غير صالح أو تالف',
-          type: 'error'
-        });
+      if (content) {
+        setPendingImportContent(content);
       }
     };
     reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const executeImportBackup = () => {
+    if (!pendingImportContent) return;
+    const success = importData(pendingImportContent);
+    setPendingImportContent(null);
+    if (success) {
+      addToast({
+        title: 'تمت استعادة البيانات بنجاح ✓',
+        message: 'تم تحديث كافة السجلات من النسخة الاحتياطية',
+        type: 'success'
+      });
+    } else {
+      addToast({
+        title: 'فشل استيراد الملف',
+        message: 'الملف المرفوع غير صالح أو تالف',
+        type: 'error'
+      });
+    }
   };
 
   return (
@@ -231,57 +248,37 @@ export const SettingsView: React.FC = () => {
         <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-4 text-xs">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="font-black text-sm text-slate-900">طاقم إدارة النظام والمستخدمين</h3>
-              <p className="text-slate-500 mt-0.5">تبديل الأدوار وتجربة الصلاحيات المختلفة في النظام</p>
+              <h3 className="font-black text-sm text-slate-900">الحسابات المصرح لها بالدخول</h3>
+              <p className="text-slate-500 mt-0.5">قائمة حسابات Gmail المعتمدة حالياً في المنصة</p>
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {users.map(u => {
-              const isCurrent = currentUser.id === u.id;
+              const isCurrent = currentUser.email?.toLowerCase() === u.email?.toLowerCase();
               return (
                 <div
                   key={u.id}
                   className={`p-4 rounded-2xl border transition-all ${
                     isCurrent
                       ? 'border-indigo-500 bg-indigo-50/50 shadow-xs'
-                      : 'border-slate-200 bg-slate-50/50 hover:bg-slate-50'
+                      : 'border-slate-200 bg-slate-50/50'
                   }`}
                 >
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white font-bold flex items-center justify-center text-sm shadow-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white font-bold flex items-center justify-center text-sm shadow-xs shrink-0">
                         {u.name.charAt(0)}
                       </div>
-                      <div>
-                        <h4 className="font-bold text-slate-900">{u.name}</h4>
-                        <p className="text-slate-400 font-mono text-[11px]">{u.email}</p>
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-slate-900 truncate">{u.name}</h4>
+                        <p className="text-slate-400 font-mono text-[11px] truncate" dir="ltr">{u.email}</p>
                       </div>
                     </div>
 
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-900">
-                      {u.role === UserRole.ADMIN || u.role === UserRole.SUPER_ADMIN
-                        ? 'مدير عام'
-                        : u.role === UserRole.RECEPTION
-                        ? 'استقبال'
-                        : u.role === UserRole.TEACHER
-                        ? 'مدرس'
-                        : 'محاسب'}
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-900 shrink-0">
+                      {u.department}
                     </span>
-                  </div>
-
-                  <div className="flex items-center justify-between mt-3 pt-3 border-t border-slate-200/60">
-                    <span className="text-[11px] text-slate-400">
-                      {isCurrent ? 'الحساب النشط حالياً' : 'انقر للتبديل لهذا الحساب'}
-                    </span>
-                    {!isCurrent && (
-                      <button
-                        onClick={() => setCurrentUser(u)}
-                        className="px-3 py-1 bg-white hover:bg-indigo-600 hover:text-white text-indigo-700 border border-indigo-200 rounded-xl font-bold transition-all"
-                      >
-                        تسجيل الدخول كـ {u.name}
-                      </button>
-                    )}
                   </div>
                 </div>
               );
@@ -395,39 +392,72 @@ export const SettingsView: React.FC = () => {
             </div>
           </div>
 
-          {/* Reset To Demo Data */}
-          <div className="p-5 rounded-2xl bg-rose-50 border border-rose-200 space-y-3">
-            <h4 className="font-bold text-rose-950 flex items-center gap-2">
-              <RotateCcw className="w-4 h-4 text-rose-600" />
-              إعادة ضبط النظام إلى البيانات التجريبية الأولية
-            </h4>
-            <p className="text-rose-800 text-[11px]">
-              سيؤدي هذا الإجراء إلى مسح كافة التعديلات واستعادة بيانات العرض التجريبية الافتراضية
-            </p>
-            <button
-              type="button"
-              onClick={() => setIsResetConfirmOpen(true)}
-              className="py-2 px-4 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl shadow-xs transition-colors cursor-pointer"
-            >
-              إعادة ضبط المصنع
-            </button>
-          </div>
+          {/* Full Fresh-Start Wipe (Only visible to the hidden Super Admin) */}
+          {isHiddenSuperAdmin && (
+            <div className="p-5 rounded-2xl bg-rose-50 border border-rose-200 space-y-3">
+              <h4 className="font-bold text-rose-950 flex items-center gap-2">
+                <RotateCcw className="w-4 h-4 text-rose-600" />
+                تصفير جميع بيانات المنصة (بدء نظيف)
+              </h4>
+              <p className="text-rose-800 text-[11px]">
+                سيؤدي هذا الإجراء إلى حذف جميع السجلات السحابية والمحلية وإعادة تهيئة المنصة لتبدأ من جديد بحساب الأدمن الرئيسي فقط.
+              </p>
+              <button
+                type="button"
+                disabled={isWipingCloud}
+                onClick={() => setIsResetConfirmOpen(true)}
+                className="py-2 px-4 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white font-bold rounded-xl shadow-xs transition-colors cursor-pointer"
+              >
+                {isWipingCloud ? 'جاري التصفير...' : 'تصفير جميع البيانات السحابية والمحلية'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Reset Confirmation Modal */}
+      {/* Wipe Confirmation Modal */}
+      {isHiddenSuperAdmin && (
+        <ConfirmModal
+          isOpen={isResetConfirmOpen}
+          onClose={() => setIsResetConfirmOpen(false)}
+          onConfirm={async () => {
+            setIsResetConfirmOpen(false);
+            setIsWipingCloud(true);
+            try {
+              await wipeCloudData();
+            } finally {
+              setIsWipingCloud(false);
+            }
+          }}
+          title="تأكيد التصفير الكامل"
+          message="هل أنت متأكد من حذف جميع البيانات المحفوظة على Firebase ومحلياً لتسليم المنصة نظيفة بالكامل للعميل؟"
+          confirmText="نعم، احذف جميع البيانات"
+          cancelText="إلغاء"
+          variant="danger"
+        />
+      )}
+      {/* Save Settings Confirmation */}
       <ConfirmModal
-        isOpen={isResetConfirmOpen}
-        onClose={() => setIsResetConfirmOpen(false)}
-        onConfirm={() => {
-          resetData();
-          setIsResetConfirmOpen(false);
-        }}
-        title="تأكيد إعادة الضبط إلى البيانات التجريبية"
-        message="هل أنت متأكد من رغبتك في إعادة ضبط النظام ومسح التعديلات؟"
-        confirmText="نعم، إعادة الضبط"
-        cancelText="إلغاء"
-        variant="danger"
+        isOpen={isSaveSettingsConfirmOpen}
+        onClose={() => setIsSaveSettingsConfirmOpen(false)}
+        onConfirm={executeSaveSettings}
+        title="تأكيد حفظ تعديلات الإعدادات"
+        message="هل أنت متأكد من حفظ وتطبيق التعديلات الجديدة على الإعدادات العامة للمركز؟"
+        confirmLabel="نعم، حفظ الإعدادات"
+        cancelLabel="مراجعة"
+        type="warning"
+      />
+
+      {/* Import Backup Confirmation */}
+      <ConfirmModal
+        isOpen={!!pendingImportContent}
+        onClose={() => setPendingImportContent(null)}
+        onConfirm={executeImportBackup}
+        title="تحذير: استعادة نسخة احتياطية"
+        message="سيؤدي استيراد هذا الملف إلى استبدال البيانات الحالية داخل المنصة ببيانات النسخة الاحتياطية. هل تريد المتابعة؟"
+        confirmLabel="نعم، استبدال واستعادة"
+        cancelLabel="إلغاء"
+        type="danger"
       />
     </div>
   );
