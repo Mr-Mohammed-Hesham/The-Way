@@ -54,7 +54,7 @@ service cloud.firestore {
         || isPrimaryAdmin()
         || (
           hasAllowedUserDoc()
-          && get(/databases/$(database)/documents/users/$(userEmail())).data.get('role', '') in ['ADMIN', 'SUPER_ADMIN']
+          && get(/databases/$(database)/documents/users/$(userEmail())).data.get('role', '') == 'ADMIN'
         );
     }
 
@@ -179,7 +179,7 @@ service cloud.firestore {
       allow create: if isValidId(userId)
         && isValidUser(incoming())
         && isNotHiddenSuperAdminDoc(userId, incoming())
-        && (incoming().role != 'SUPER_ADMIN' || isSuperAdmin())
+        && incoming().role != 'SUPER_ADMIN'
         && (
           isAdmin()
           || (isPrimaryAdmin() && userId.lower() == primaryAdminEmail() && incoming().role == 'ADMIN')
@@ -188,7 +188,7 @@ service cloud.firestore {
       allow update: if isValidId(userId)
         && isValidUser(incoming())
         && isNotHiddenSuperAdminDoc(userId, incoming())
-        && (incoming().role != 'SUPER_ADMIN' || isSuperAdmin())
+        && incoming().role != 'SUPER_ADMIN'
         && (userId.lower() != primaryAdminEmail() || incoming().role == 'ADMIN' || isSuperAdmin())
         && (
           (isAdmin() && (userId.lower() != primaryAdminEmail() || isPrimaryAdmin() || isSuperAdmin()))
@@ -273,7 +273,10 @@ service cloud.firestore {
 
     match /notifications/{notificationId} {
       allow get, list: if isAuthorizedUser();
-      allow create, update: if isAuthorizedUser() && isValidId(notificationId) && isValidNotification(incoming());
+      allow create, update: if isAuthorizedUser()
+        && !isSuperAdmin()
+        && isValidId(notificationId)
+        && isValidNotification(incoming());
       allow delete: if isAuthorizedUser() && isValidId(notificationId);
     }
 

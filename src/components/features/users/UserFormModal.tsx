@@ -126,11 +126,14 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
 
   useEffect(() => {
     if (userToEdit) {
-      const safeDept: DepartmentKey = (
-        userToEdit.department in DEFAULT_DEPT_PERMISSIONS
-          ? userToEdit.department
-          : 'ريسبشن'
-      ) as DepartmentKey;
+      const isPrimaryTarget = normalizeEmail(userToEdit.email) === PRIMARY_ADMIN_EMAIL;
+      const safeDept: DepartmentKey = isPrimaryTarget
+        ? 'إدارة'
+        : userToEdit.department in DEFAULT_DEPT_PERMISSIONS
+          ? (userToEdit.department as DepartmentKey)
+          : userToEdit.role === UserRole.ADMIN
+            ? 'إدارة'
+            : 'ريسبشن';
 
       setName(userToEdit.name || '');
       setEmail(userToEdit.email || '');
@@ -380,7 +383,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                         : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold'
                     }`}
                   >
-                    <div className="text-xs font-bold">{dept}</div>
+                    <div className="text-xs font-bold">{dept === 'إدارة' ? 'أدمن' : dept}</div>
                   </button>
                 );
               })}

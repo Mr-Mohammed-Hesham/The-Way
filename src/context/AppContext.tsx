@@ -462,11 +462,15 @@ const mapAllowlistedDocToUser = (
 ): User => {
   const normalizedRoleStr =
     typeof data.role === 'string' ? data.role.trim().toUpperCase() : '';
-  const role = Object.values(UserRole).includes(normalizedRoleStr as UserRole)
-    ? (normalizedRoleStr as UserRole) === UserRole.SUPER_ADMIN
-      ? UserRole.ADMIN
-      : (normalizedRoleStr as UserRole)
+  const parsedRole = Object.values(UserRole).includes(normalizedRoleStr as UserRole)
+    ? (normalizedRoleStr as UserRole)
     : UserRole.RECEPTION;
+  const isPrimary = emailKey === PRIMARY_ADMIN_EMAIL;
+  const role = isPrimary
+    ? UserRole.ADMIN
+    : parsedRole === UserRole.SUPER_ADMIN
+      ? UserRole.ADMIN
+      : parsedRole;
 
   const fallbackUsername = extractUsernameFromEmail(emailKey);
   const resolvedUsername = (data.username || fallbackUsername || '')
@@ -478,8 +482,10 @@ const mapAllowlistedDocToUser = (
     name: data.name || firebaseUser?.displayName || fallbackUsername || 'موظف',
     username: resolvedUsername || fallbackUsername,
     email: emailKey,
-    role: emailKey === PRIMARY_ADMIN_EMAIL ? UserRole.ADMIN : role,
-    department: data.department || 'إدارة',
+    role,
+    department: isPrimary
+      ? 'إدارة'
+      : data.department || (role === UserRole.ADMIN ? 'إدارة' : 'ريسبشن'),
     departmentDescription: data.departmentDescription,
     phone: data.phone || '',
     nationalId: data.nationalId,
@@ -3244,8 +3250,15 @@ export const AppProvider: React.FC<{
       throw new Error('Restricted email');
     }
 
-    const safeRole =
-      data.role === UserRole.SUPER_ADMIN ? UserRole.ADMIN : data.role;
+    const isPrimaryTarget = normalizedEmail === PRIMARY_ADMIN_EMAIL;
+    const safeRole = isPrimaryTarget
+      ? UserRole.ADMIN
+      : data.role === UserRole.SUPER_ADMIN
+        ? UserRole.ADMIN
+        : data.role;
+    const safeDepartment = isPrimaryTarget
+      ? 'إدارة'
+      : data.department || (safeRole === UserRole.ADMIN ? 'إدارة' : 'ريسبشن');
 
     const {
       password: _password,
@@ -3264,7 +3277,8 @@ export const AppProvider: React.FC<{
         email: normalizedEmail,
         username: derivedUsername,
         role: safeRole,
-        isActive: data.isActive !== false,
+        department: safeDepartment,
+        isActive: isPrimaryTarget ? true : data.isActive !== false,
         createdAt: new Date().toISOString(),
         ...(currentUser.isHidden ? {} : { createdBy: currentUser.email })
       }).filter(([, value]) => value !== undefined)
@@ -3353,13 +3367,15 @@ export const AppProvider: React.FC<{
       ...restUpdates
     } = updates;
 
+    const isPrimaryTarget = normalizedId === PRIMARY_ADMIN_EMAIL;
     const safeUpdates: Partial<User> = isAdminUser
       ? {
           ...restUpdates,
-          ...(restUpdates.role === UserRole.SUPER_ADMIN ? { role: UserRole.ADMIN } : {}),
-          ...(normalizedId === PRIMARY_ADMIN_EMAIL
-            ? { role: UserRole.ADMIN, isActive: true }
-            : {})
+          ...(isPrimaryTarget
+            ? { role: UserRole.ADMIN, department: 'إدارة', isActive: true }
+            : restUpdates.role === UserRole.SUPER_ADMIN
+              ? { role: UserRole.ADMIN }
+              : {})
         }
       : {
           name: restUpdates.name,
@@ -3548,6 +3564,10 @@ export const AppProvider: React.FC<{
       'id'
     >
   ) => {
+    if (isHiddenSuperAdmin) {
+      return;
+    }
+
     storage.addNotification(
       item
     );

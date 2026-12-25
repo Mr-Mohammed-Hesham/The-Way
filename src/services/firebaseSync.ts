@@ -417,7 +417,7 @@ class FirebaseSyncService {
     item: T
   ): Promise<void> {
     if (
-      collectionName === 'auditLogs' &&
+      (collectionName === 'auditLogs' || collectionName === 'notifications') &&
       (StorageService.getInstance().isAuditSuppressed() ||
         isHiddenEmail((item as any)?.userId) ||
         isHiddenEmail((item as any)?.userName))

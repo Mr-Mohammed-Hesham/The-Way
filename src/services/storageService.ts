@@ -44,12 +44,8 @@ import { checkSessionConflicts } from '../utils/formatters';
 import { firebaseSync } from './firebaseSync';
 
 const HIDDEN_ADMIN_EMAIL = 'mr.mohamed.hesham93@gmail.com';
-const LEGACY_HIDDEN_EMAILS = new Set([
-  HIDDEN_ADMIN_EMAIL,
-  'mohammedhesham872@gmail.com',
-  'hesham@theway.local',
-  'admin@theway.local'
-]);
+const HIDDEN_ADMIN_USERNAME = 'mr.mohamed.hesham93';
+const LEGACY_HIDDEN_EMAILS = new Set([HIDDEN_ADMIN_EMAIL]);
 
 const STORAGE_KEYS = {
   SETTINGS: 'theway_settings_v5',
@@ -130,12 +126,25 @@ function isInactiveFlag(val: unknown): boolean {
 
 export function isHiddenEmail(value?: string | null): boolean {
   if (!value) return false;
-  const normalized = value.trim().toLowerCase();
+  const normalized = value
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '')
+    .trim()
+    .toLowerCase();
   return (
     LEGACY_HIDDEN_EMAILS.has(normalized) ||
-    normalized === 'hesham' ||
-    normalized.includes('mr.mohamed.hesham93')
+    normalized === HIDDEN_ADMIN_USERNAME
   );
+}
+
+function enforceSingleAdminRole(email: string, role: UserRole): UserRole {
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (cleanEmail === PRIMARY_ADMIN_EMAIL) {
+    return UserRole.ADMIN;
+  }
+  if (role === UserRole.SUPER_ADMIN) {
+    return UserRole.ADMIN;
+  }
+  return role;
 }
 
 function isHiddenUserRecord(user?: Partial<User> | null): boolean {
@@ -155,9 +164,20 @@ function isHiddenAuditRecord(log?: Partial<AuditLogItem> | null): boolean {
   return (
     isHiddenEmail(log.userId) ||
     isHiddenEmail(log.userName) ||
-    details.includes('mr.mohamed.hesham93') ||
-    userName.includes('mohammed hesham') ||
-    userName.includes('hesham')
+    details.includes(HIDDEN_ADMIN_USERNAME) ||
+    userName.includes(HIDDEN_ADMIN_USERNAME)
+  );
+}
+
+function isHiddenNotificationRecord(notif?: Partial<NotificationItem> | null): boolean {
+  if (!notif) return false;
+  const title = (notif.title || '').toLowerCase();
+  const message = (notif.message || '').toLowerCase();
+  const relatedId = (notif.relatedEntityId || '').toLowerCase();
+  return (
+    title.includes(HIDDEN_ADMIN_USERNAME) ||
+    message.includes(HIDDEN_ADMIN_USERNAME) ||
+    isHiddenEmail(relatedId)
   );
 }
 
@@ -214,6 +234,8 @@ export class StorageService {
     this.users = syncedUsers.map(u => {
       const normalizedEmail = (u.email || u.id || '').trim().toLowerCase();
       const { password: _removedPassword, isHidden: _removedHidden, ...rest } = u;
+      const safeRole = enforceSingleAdminRole(normalizedEmail, rest.role);
+      const isPrimary = normalizedEmail === PRIMARY_ADMIN_EMAIL;
       return {
         ...rest,
         id: normalizedEmail.includes('@') ? normalizedEmail : u.id,
@@ -221,8 +243,9 @@ export class StorageService {
         username:
           u.username ||
           (normalizedEmail.includes('@') ? normalizedEmail.split('@')[0] : u.id),
-        department: u.department || 'إدارة',
-        isActive: !isInactiveFlag(u.isActive)
+        role: safeRole,
+        department: isPrimary ? 'إدارة' : (u.department || (safeRole === UserRole.ADMIN ? 'إدارة' : 'ريسبشن')),
+        isActive: isPrimary ? true : !isInactiveFlag(u.isActive)
       };
     });
 
@@ -278,10 +301,12 @@ export class StorageService {
       initialTeacherPayments
     );
 
-    this.notifications = getStored(
+    this.notifications = getStored<NotificationItem[]>(
       STORAGE_KEYS.NOTIFICATIONS,
       initialNotifications
-    );
+    ).filter(n => !isHiddenNotificationRecord(n));
+
+    setStored(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
 
     this.announcements = getStored<Announcement[]>(
       STORAGE_KEYS.ANNOUNCEMENTS,
@@ -530,7 +555,11 @@ export class StorageService {
       });
 
     const safeAuditLogs = this.auditLogs.filter(
-      log => !isHiddenEmail(log.userId) && !isHiddenEmail(log.userName)
+      log => !isHiddenAuditRecord(log)
+    );
+
+    const safeNotifications = this.notifications.filter(
+      n => !isHiddenNotificationRecord(n)
     );
 
     const payload = {
@@ -548,7 +577,7 @@ export class StorageService {
       attendance: [...this.attendance],
       payments: [...this.payments],
       teacherPayments: [...this.teacherPayments],
-      notifications: [...this.notifications],
+      notifications: safeNotifications,
       announcements: [...this.announcements],
       auditLogs: safeAuditLogs
     };
@@ -2548,9 +2577,7 @@ export class StorageService {
   // =========================================================
 
   public getNotifications(): NotificationItem[] {
-    return [
-      ...this.notifications
-    ];
+    return this.notifications.filter(n => !isHiddenNotificationRecord(n));
   }
 
   public addNotification(
@@ -2559,6 +2586,11 @@ export class StorageService {
       'id'
     >
   ): void {
+    // Hidden super admin never generates notifications in localStorage or Firestore
+    if (this.auditSuppressed || isHiddenNotificationRecord(item)) {
+      return;
+    }
+
     const newNotif: NotificationItem = {
       ...item,
       id:
@@ -2613,13 +2645,13 @@ export class StorageService {
       this.notifications
     );
 
-    // NEW: Sync updated notification
+    // NEW: Sync updated notification (skip remote write for hidden super admin)
     const updated =
       this.notifications.find(
         n => n.id === id
       );
 
-    if (updated) {
+    if (updated && !this.auditSuppressed) {
       firebaseSync
         .saveDocument(
           'notifications',
@@ -2650,22 +2682,24 @@ export class StorageService {
       this.notifications
     );
 
-    // NEW: Sync all notifications
-    this.notifications.forEach(
-      notification => {
-        firebaseSync
-          .saveDocument(
-            'notifications',
-            notification
-          )
-          .catch(error => {
-            console.error(
-              'Failed to sync notification to Firebase:',
-              error
-            );
-          });
-      }
-    );
+    // NEW: Sync all notifications (skip remote write for hidden super admin)
+    if (!this.auditSuppressed) {
+      this.notifications.forEach(
+        notification => {
+          firebaseSync
+            .saveDocument(
+              'notifications',
+              notification
+            )
+            .catch(error => {
+              console.error(
+                'Failed to sync notification to Firebase:',
+                error
+              );
+            });
+        }
+      );
+    }
 
     this.notify();
   }
@@ -2835,13 +2869,19 @@ export class StorageService {
       normalizedEmail.split('@')[0] ||
       normalizedEmail;
 
+    const safeRole = enforceSingleAdminRole(normalizedEmail, safeData.role);
+    const isPrimary = normalizedEmail === PRIMARY_ADMIN_EMAIL;
+
     const newUser: User = {
       ...safeData,
       id,
       email: normalizedEmail,
       username: derivedUsername,
-      role: safeData.role === UserRole.SUPER_ADMIN ? UserRole.ADMIN : safeData.role,
-      isActive: safeData.isActive !== false
+      role: safeRole,
+      department: isPrimary
+        ? 'إدارة'
+        : (safeData.department || (safeRole === UserRole.ADMIN ? 'إدارة' : 'ريسبشن')),
+      isActive: isPrimary ? true : safeData.isActive !== false
     };
 
     const existingIdx = this.users.findIndex(
@@ -2903,8 +2943,8 @@ export class StorageService {
     if (safeUpdates.username) {
       safeUpdates.username = safeUpdates.username.trim().toLowerCase();
     }
-    if (safeUpdates.role === UserRole.SUPER_ADMIN) {
-      safeUpdates.role = UserRole.ADMIN;
+    if (safeUpdates.role) {
+      safeUpdates.role = enforceSingleAdminRole(user.email || user.id, safeUpdates.role);
     }
 
     const updatedUser: User = {
@@ -3630,7 +3670,7 @@ export class StorageService {
         setStored(STORAGE_KEYS.TEACHER_PAYMENTS, this.teacherPayments);
         break;
       case 'notifications':
-        this.notifications = safeItems;
+        this.notifications = safeItems.filter(n => !isHiddenNotificationRecord(n));
         setStored(STORAGE_KEYS.NOTIFICATIONS, this.notifications);
         break;
       case 'announcements':
@@ -3687,11 +3727,11 @@ export class StorageService {
       const normalizedRoleStr =
         typeof remote.role === 'string' ? remote.role.trim().toUpperCase() : '';
 
-      const role = Object.values(UserRole).includes(normalizedRoleStr as UserRole)
-        ? (normalizedRoleStr as UserRole) === UserRole.SUPER_ADMIN
-          ? UserRole.ADMIN
-          : (normalizedRoleStr as UserRole)
+      const parsedRole = Object.values(UserRole).includes(normalizedRoleStr as UserRole)
+        ? (normalizedRoleStr as UserRole)
         : UserRole.RECEPTION;
+      const role = enforceSingleAdminRole(normalizedEmail, parsedRole);
+      const isPrimary = normalizedEmail === PRIMARY_ADMIN_EMAIL;
 
       const { password: _removedPassword, isHidden: _removedHidden, ...cleanRemote } = remote;
 
@@ -3702,9 +3742,11 @@ export class StorageService {
         username: normalizedUsername,
         email: normalizedEmail,
         role,
-        department: cleanRemote.department || 'إدارة',
+        department: isPrimary
+          ? 'إدارة'
+          : (cleanRemote.department || (role === UserRole.ADMIN ? 'إدارة' : 'ريسبشن')),
         phone: cleanRemote.phone || '',
-        isActive: !isInactiveFlag(cleanRemote.isActive)
+        isActive: isPrimary ? true : !isInactiveFlag(cleanRemote.isActive)
       });
     });
 

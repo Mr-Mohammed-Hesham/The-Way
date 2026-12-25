@@ -283,11 +283,13 @@ export const UsersView: React.FC = () => {
           const isPrimaryAdmin = user.email.toLowerCase() === PRIMARY_ADMIN_EMAIL;
           const hasManualPerms = Array.isArray(user.customPermissions) && user.customPermissions.length > 0;
           const effectivePermsCount =
-            dept === 'إدارة'
-              ? 'كامل الصلاحيات'
-              : hasManualPerms
-                ? `صلاحيات مخصصة (${user.customPermissions!.length})`
-                : `افتراضي القسم (${DEFAULT_DEPT_PERMISSIONS[dept].length})`;
+            isPrimaryAdmin
+              ? 'كامل الصلاحيات (الأدمن الرئيسي)'
+              : user.role === UserRole.ADMIN || dept === 'إدارة'
+                ? 'كامل الصلاحيات (أدمن)'
+                : hasManualPerms
+                  ? `صلاحيات مخصصة (${user.customPermissions!.length})`
+                  : `افتراضي القسم (${DEFAULT_DEPT_PERMISSIONS[dept].length})`;
 
           return (
             <div
