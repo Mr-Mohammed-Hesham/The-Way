@@ -342,6 +342,85 @@ export interface CenterSettings {
   enforceRoomCapacity: boolean;
 }
 
+// -------------------- Expenses & Net Profit --------------------
+
+export enum ExpenseCategory {
+  RENT = 'rent',
+  UTILITIES = 'utilities',
+  INTERNET = 'internet',
+  MARKETING = 'marketing',
+  SUPPLIES = 'supplies',
+  MAINTENANCE = 'maintenance',
+  STAFF_SALARIES = 'staff_salaries',
+  OTHER = 'other',
+}
+
+export interface Expense {
+  id: string;
+  title: string;
+  category: ExpenseCategory;
+  amount: number;
+  date: string;
+  paymentMethod: 'cash' | 'bank_transfer' | 'card' | 'other';
+  notes?: string;
+  createdAt?: string;
+  createdByUserId?: string;
+}
+
+// -------------------- Staff Attendance & Payroll --------------------
+
+export enum StaffAttendanceStatus {
+  PRESENT = 'present',
+  LATE = 'late',
+  ABSENT = 'absent',
+  LEAVE = 'leave',
+}
+
+export interface StaffAttendanceRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  date: string;
+  checkIn?: string;
+  checkOut?: string;
+  hoursWorked: number;
+  status: StaffAttendanceStatus;
+  notes?: string;
+}
+
+export interface StaffPayrollRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  month: string; // YYYY-MM
+  baseSalary: number;
+  bonuses: number;
+  deductions: number;
+  netSalary: number;
+  status: 'pending' | 'paid';
+  paidDate?: string;
+  paymentMethod?: 'cash' | 'bank_transfer' | 'card' | 'other';
+  notes?: string;
+}
+
+// -------------------- Post-Session Evaluations --------------------
+
+export type SessionEvaluationLevel = 'excellent' | 'good' | 'needs_improvement';
+export type HomeworkStatus = 'completed' | 'incomplete' | 'none';
+
+export interface SessionEvaluation {
+  id: string;
+  sessionId: string;
+  studentId: string;
+  teacherId: string;
+  date: string;
+  level: SessionEvaluationLevel;
+  participationScore: number; // 1-5
+  homeworkStatus: HomeworkStatus;
+  notes?: string;
+  createdAt?: string;
+}
+
 // -------------------- App Sections --------------------
 
 export type AppSection =
@@ -357,6 +436,8 @@ export type AppSection =
   | 'attendance'
   | 'payments'
   | 'teacher_payments'
+  | 'expenses'
+  | 'staff_payroll'
   | 'notifications'
   | 'reports'
   | 'audit'
@@ -376,6 +457,8 @@ export const AppSection = {
   ATTENDANCE: 'attendance',
   PAYMENTS: 'payments',
   TEACHER_PAYMENTS: 'teacher_payments',
+  EXPENSES: 'expenses',
+  STAFF_PAYROLL: 'staff_payroll',
   NOTIFICATIONS: 'notifications',
   REPORTS: 'reports',
   AUDIT: 'audit',

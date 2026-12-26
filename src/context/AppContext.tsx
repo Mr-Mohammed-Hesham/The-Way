@@ -27,7 +27,11 @@ import {
   UserRole,
   AttendanceStatus,
   ConflictCheckResult,
-  AppSection
+  AppSection,
+  Expense,
+  StaffAttendanceRecord,
+  StaffPayrollRecord,
+  SessionEvaluation
 } from '../types';
 
 import { StorageService, isHiddenEmail } from '../services/storageService';
@@ -102,6 +106,10 @@ interface AppContextType {
   announcements: Announcement[];
   visibleAnnouncements: Announcement[];
   auditLogs: AuditLogItem[];
+  expenses: Expense[];
+  staffAttendance: StaffAttendanceRecord[];
+  staffPayroll: StaffPayrollRecord[];
+  sessionEvaluations: SessionEvaluation[];
 
   // Entity Mappings
   studentsMap: Record<string, string>;
@@ -420,6 +428,20 @@ interface AppContextType {
   notificationsEnabled: boolean;
   browserNotifPermission: NotificationPermission | 'unsupported';
   toggleBrowserNotifications: () => Promise<void>;
+
+  // Expenses & Net Profit
+  saveExpense: (item: Expense) => Promise<void>;
+  deleteExpense: (id: string) => Promise<void>;
+
+  // Staff Attendance & Payroll
+  saveStaffAttendance: (item: StaffAttendanceRecord) => Promise<void>;
+  deleteStaffAttendance: (id: string) => Promise<void>;
+  saveStaffPayroll: (item: StaffPayrollRecord) => Promise<void>;
+  deleteStaffPayroll: (id: string) => Promise<void>;
+
+  // Post-Session Evaluations
+  saveSessionEvaluation: (item: SessionEvaluation) => Promise<void>;
+  deleteSessionEvaluation: (id: string) => Promise<void>;
 
   // Navigation
   activeTab: string;
@@ -1515,6 +1537,11 @@ export const AppProvider: React.FC<{
       [storage, version]
     );
 
+  const expenses = useMemo(() => storage.getExpenses(), [storage, version]);
+  const staffAttendance = useMemo(() => storage.getStaffAttendance(), [storage, version]);
+  const staffPayroll = useMemo(() => storage.getStaffPayroll(), [storage, version]);
+  const sessionEvaluations = useMemo(() => storage.getSessionEvaluations(), [storage, version]);
+
   const isUserTargetedByAnnouncement = (ann: Announcement, user: User): boolean => {
     if (!ann.isActive) return false;
     if (ann.targetType === 'all') return true;
@@ -1840,6 +1867,8 @@ export const AppProvider: React.FC<{
           'contracts',
           'payments',
           'teacher_payments',
+          'expenses',
+          'staff_payroll',
           'reports'
         ].includes(section);
 
@@ -2060,6 +2089,28 @@ export const AppProvider: React.FC<{
         ],
         description:
           'تصفية الأرباح وسندات الصرف'
+      },
+
+      expenses: {
+        title:
+          'المصروفات وصافي الربح',
+        allowedDepts: [
+          'الحسابات',
+          'الإدارة'
+        ],
+        description:
+          'المصروفات التشغيلية وحساب صافي الربح الشهري'
+      },
+
+      staff_payroll: {
+        title:
+          'حضور ورواتب الموظفين',
+        allowedDepts: [
+          'الحسابات',
+          'الإدارة'
+        ],
+        description:
+          'توثيق ساعات العمل والخصومات والمكافآت والرواتب'
       },
 
       rooms: {
@@ -3900,6 +3951,52 @@ export const AppProvider: React.FC<{
         browserNotifPermission,
 
         toggleBrowserNotifications,
+
+        expenses,
+        staffAttendance,
+        staffPayroll,
+        sessionEvaluations,
+
+        saveExpense: async (item: Expense) => {
+          storage.saveExpenseLocal(item);
+          await firebaseSync.saveDocument('expenses', item);
+          setVersion(v => v + 1);
+        },
+        deleteExpense: async (id: string) => {
+          storage.deleteExpenseLocal(id);
+          await firebaseSync.deleteDocument('expenses', id);
+          setVersion(v => v + 1);
+        },
+        saveStaffAttendance: async (item: StaffAttendanceRecord) => {
+          storage.saveStaffAttendanceLocal(item);
+          await firebaseSync.saveDocument('staffAttendance', item);
+          setVersion(v => v + 1);
+        },
+        deleteStaffAttendance: async (id: string) => {
+          storage.deleteStaffAttendanceLocal(id);
+          await firebaseSync.deleteDocument('staffAttendance', id);
+          setVersion(v => v + 1);
+        },
+        saveStaffPayroll: async (item: StaffPayrollRecord) => {
+          storage.saveStaffPayrollLocal(item);
+          await firebaseSync.saveDocument('staffPayroll', item);
+          setVersion(v => v + 1);
+        },
+        deleteStaffPayroll: async (id: string) => {
+          storage.deleteStaffPayrollLocal(id);
+          await firebaseSync.deleteDocument('staffPayroll', id);
+          setVersion(v => v + 1);
+        },
+        saveSessionEvaluation: async (item: SessionEvaluation) => {
+          storage.saveSessionEvaluationLocal(item);
+          await firebaseSync.saveDocument('sessionEvaluations', item);
+          setVersion(v => v + 1);
+        },
+        deleteSessionEvaluation: async (id: string) => {
+          storage.deleteSessionEvaluationLocal(id);
+          await firebaseSync.deleteDocument('sessionEvaluations', id);
+          setVersion(v => v + 1);
+        },
 
         theme,
 

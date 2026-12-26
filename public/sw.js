@@ -1,9 +1,10 @@
 // The Way Training Center - Progressive Web App Service Worker
-const CACHE_NAME = 'the-way-cache-v4';
+const CACHE_NAME = 'the-way-cache-v10';
 const STATIC_ASSETS = [
   './manifest.json',
   './logo.png',
-  './logo.svg',
+  './favicon.ico',
+  './favicon-32x32.png',
   './favicon.png',
   './pwa-192x192.png',
   './pwa-512x512.png',

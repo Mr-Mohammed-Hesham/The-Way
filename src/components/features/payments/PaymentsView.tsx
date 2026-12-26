@@ -9,12 +9,14 @@ import {
   DollarSign,
   Download,
   Receipt,
-  User
+  User,
+  MessageCircle
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { StatCard } from '../../common/StatCard';
 import { ViewOnlyBanner } from '../../common/ViewOnlyBanner';
 import { formatCurrency, formatArabicDate } from '../../../utils/formatters';
+import { buildPaymentReceiptMessage, buildWhatsAppUrl } from '../../../utils/whatsapp';
 
 interface PaymentsViewProps {
   onOpenAddPayment: () => void;
@@ -160,6 +162,19 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({ onOpenAddPayment }) 
             <tbody className="divide-y divide-slate-100">
               {filteredPayments.map(payment => {
                 const student = students.find(s => s.id === payment.studentId);
+                const contract = contracts.find(c => c.id === payment.contractId);
+                const waUrl = student
+                  ? buildWhatsAppUrl(
+                      student.parent?.whatsapp || student.parent?.phone,
+                      buildPaymentReceiptMessage({
+                        centerName: settings.centerName,
+                        student,
+                        payment,
+                        contractNumber: contract?.contractNumber,
+                        currency: settings.currency
+                      })
+                    )
+                  : null;
                 return (
                   <tr key={payment.id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-3.5 px-4 font-mono font-bold text-indigo-700">
@@ -190,13 +205,26 @@ export const PaymentsView: React.FC<PaymentsViewProps> = ({ onOpenAddPayment }) 
                     </td>
 
                     <td className="py-3.5 px-4 text-center">
-                      <button
-                        onClick={() => setActiveReceiptPayment(payment)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl font-bold transition-colors"
-                      >
-                        <Printer className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>عرض وطباعة</span>
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          onClick={() => setActiveReceiptPayment(payment)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl font-bold transition-colors cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>عرض وطباعة</span>
+                        </button>
+                        {waUrl && (
+                          <a
+                            href={waUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="p-1.5 bg-[#25D366]/12 hover:bg-[#25D366]/20 text-emerald-700 border border-emerald-300/70 rounded-xl transition-colors"
+                            title="إرسال ملخص السند عبر واتساب"
+                          >
+                            <MessageCircle className="w-4 h-4" />
+                          </a>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );

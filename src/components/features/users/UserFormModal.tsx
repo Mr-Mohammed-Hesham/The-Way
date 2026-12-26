@@ -37,6 +37,8 @@ const ALL_SYSTEM_SECTIONS: { id: AppSection; label: string; description: string;
   { id: 'subjects', label: 'المواد الدراسية', description: 'إضافة وتعديل المواد والمناهج التعليمية', category: 'المركز' },
   { id: 'payments', label: 'سندات القبض والتحصيل', description: 'إصدار وتوثيق المدفوعات النقدية والبنكية', category: 'المالية' },
   { id: 'teacher_payments', label: 'مستحقات ورواتب المدرسين', description: 'حساب أجر الحصص وإصدار مستحقات المدرسين', category: 'المالية' },
+  { id: 'expenses', label: 'المصروفات وصافي الربح', description: 'تسجيل مصروفات المركز ومتابعة صافي الربح الشهري', category: 'المالية' },
+  { id: 'staff_payroll', label: 'حضور ورواتب الموظفين', description: 'توثيق ساعات عمل الموظفين والخصومات والمكافآت والرواتب', category: 'المالية' },
   { id: 'reports', label: 'التقارير والإحصائيات', description: 'التقارير المالية والأكاديمية المفصلة', category: 'المالية' },
   { id: 'notifications', label: 'التنبيهات والإشعارات', description: 'إشعارات العقود المنتهية والغياب', category: 'النظام' },
   { id: 'audit', label: 'سجل التعديلات والعمليات', description: 'تتبع كافة التغييرات التي يجريها الموظفون', category: 'الإدارة' },
@@ -49,7 +51,7 @@ type DepartmentKey = 'إدارة' | 'ريسبشن' | 'سيلز' | 'مدرسين'
 export const DEFAULT_DEPT_PERMISSIONS: Record<DepartmentKey, AppSection[]> = {
   إدارة: [
     'dashboard', 'live', 'students', 'teachers', 'sessions', 'attendance', 'assignments',
-    'contracts', 'payments', 'teacher_payments', 'rooms', 'subjects', 'reports',
+    'contracts', 'payments', 'teacher_payments', 'expenses', 'staff_payroll', 'rooms', 'subjects', 'reports',
     'notifications', 'audit', 'users', 'settings'
   ],
   ريسبشن: [
@@ -62,7 +64,7 @@ export const DEFAULT_DEPT_PERMISSIONS: Record<DepartmentKey, AppSection[]> = {
     'dashboard', 'live', 'attendance', 'assignments', 'sessions'
   ],
   حسابات: [
-    'dashboard', 'contracts', 'payments', 'teacher_payments', 'reports'
+    'dashboard', 'contracts', 'payments', 'teacher_payments', 'expenses', 'staff_payroll', 'reports'
   ]
 };
 

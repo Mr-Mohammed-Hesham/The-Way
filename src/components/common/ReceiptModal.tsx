@@ -1,7 +1,8 @@
 import React from 'react';
-import { Printer, MapPin, Phone, X } from 'lucide-react';
+import { Printer, MapPin, Phone, X, MessageCircle } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { formatCurrency, formatArabicDate } from '../../utils/formatters';
+import { buildPaymentReceiptMessage, buildWhatsAppUrl } from '../../utils/whatsapp';
 import { TheWayLogo } from './TheWayLogo';
 import { Payment } from '../../types';
 
@@ -49,6 +50,19 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     window.print();
   };
 
+  const receiptWaUrl = student
+    ? buildWhatsAppUrl(
+        student.parent?.whatsapp || student.parent?.phone,
+        buildPaymentReceiptMessage({
+          centerName: settings.centerName,
+          student,
+          payment: currentPayment,
+          contractNumber: contract?.contractNumber,
+          currency: settings.currency
+        })
+      )
+    : null;
+
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
       <div
@@ -57,7 +71,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
       >
         {/* Controls Bar (Hidden in Print) */}
         <div className="no-print flex items-center justify-between px-6 py-3.5 bg-slate-100 border-b border-slate-200">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={handlePrint}
               className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer"
@@ -65,6 +79,17 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
               <Printer className="w-4 h-4" />
               طباعة إيصال القبض
             </button>
+            {receiptWaUrl && (
+              <a
+                href={receiptWaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors"
+              >
+                <MessageCircle className="w-4 h-4" />
+                إرسال واتساب لولي الأمر
+              </a>
+            )}
           </div>
           <button
             onClick={handleClose}

@@ -19,7 +19,11 @@ import {
   ContractStatus,
   SessionStatus,
   AttendanceStatus,
-  AuditAction
+  AuditAction,
+  Expense,
+  StaffAttendanceRecord,
+  StaffPayrollRecord,
+  SessionEvaluation
 } from '../types';
 
 import {
@@ -63,7 +67,11 @@ const STORAGE_KEYS = {
   TEACHER_PAYMENTS: 'theway_teacher_payments_v5',
   NOTIFICATIONS: 'theway_notifications_v5',
   ANNOUNCEMENTS: 'theway_announcements_v5',
-  AUDIT_LOGS: 'theway_audit_logs_v5'
+  AUDIT_LOGS: 'theway_audit_logs_v5',
+  EXPENSES: 'theway_expenses_v5',
+  STAFF_ATTENDANCE: 'theway_staff_attendance_v5',
+  STAFF_PAYROLL: 'theway_staff_payroll_v5',
+  SESSION_EVALUATIONS: 'theway_session_evaluations_v5'
 };
 
 const LEGACY_KEYS = [
@@ -199,6 +207,10 @@ export class StorageService {
   private notifications: NotificationItem[];
   private announcements: Announcement[];
   private auditLogs: AuditLogItem[];
+  private expenses: Expense[];
+  private staffAttendance: StaffAttendanceRecord[];
+  private staffPayroll: StaffPayrollRecord[];
+  private sessionEvaluations: SessionEvaluation[];
 
   private listeners: Set<() => void> = new Set();
   private auditSuppressed = false;
@@ -319,6 +331,11 @@ export class StorageService {
     ).filter(log => !isHiddenAuditRecord(log));
 
     setStored(STORAGE_KEYS.AUDIT_LOGS, this.auditLogs);
+
+    this.expenses = getStored<Expense[]>(STORAGE_KEYS.EXPENSES, []);
+    this.staffAttendance = getStored<StaffAttendanceRecord[]>(STORAGE_KEYS.STAFF_ATTENDANCE, []);
+    this.staffPayroll = getStored<StaffPayrollRecord[]>(STORAGE_KEYS.STAFF_PAYROLL, []);
+    this.sessionEvaluations = getStored<SessionEvaluation[]>(STORAGE_KEYS.SESSION_EVALUATIONS, []);
 
     this.refreshDynamicAlerts();
   }
@@ -3683,12 +3700,116 @@ export class StorageService {
         this.auditLogs = safeItems.filter(log => !isHiddenAuditRecord(log));
         setStored(STORAGE_KEYS.AUDIT_LOGS, this.auditLogs);
         break;
+      case 'expenses':
+        this.expenses = [...safeItems].sort((a: Expense, b: Expense) =>
+          (b.date || '').localeCompare(a.date || '')
+        );
+        setStored(STORAGE_KEYS.EXPENSES, this.expenses);
+        break;
+      case 'staffAttendance':
+        this.staffAttendance = [...safeItems].sort((a: StaffAttendanceRecord, b: StaffAttendanceRecord) =>
+          (b.date || '').localeCompare(a.date || '')
+        );
+        setStored(STORAGE_KEYS.STAFF_ATTENDANCE, this.staffAttendance);
+        break;
+      case 'staffPayroll':
+        this.staffPayroll = [...safeItems].sort((a: StaffPayrollRecord, b: StaffPayrollRecord) =>
+          (b.month || '').localeCompare(a.month || '')
+        );
+        setStored(STORAGE_KEYS.STAFF_PAYROLL, this.staffPayroll);
+        break;
+      case 'sessionEvaluations':
+        this.sessionEvaluations = [...safeItems].sort((a: SessionEvaluation, b: SessionEvaluation) =>
+          (b.date || '').localeCompare(a.date || '')
+        );
+        setStored(STORAGE_KEYS.SESSION_EVALUATIONS, this.sessionEvaluations);
+        break;
       case 'users':
         this.replaceRemoteUsers(safeItems);
         return;
       default:
         return;
     }
+    this.notify();
+  }
+
+  // ---- Expenses Local Helpers ----
+  public getExpenses(): Expense[] {
+    return [...this.expenses];
+  }
+  public saveExpenseLocal(item: Expense): void {
+    const idx = this.expenses.findIndex(e => e.id === item.id);
+    if (idx >= 0) {
+      this.expenses = this.expenses.map(e => (e.id === item.id ? item : e));
+    } else {
+      this.expenses = [item, ...this.expenses];
+    }
+    setStored(STORAGE_KEYS.EXPENSES, this.expenses);
+    this.notify();
+  }
+  public deleteExpenseLocal(id: string): void {
+    this.expenses = this.expenses.filter(e => e.id !== id);
+    setStored(STORAGE_KEYS.EXPENSES, this.expenses);
+    this.notify();
+  }
+
+  // ---- Staff Attendance Local Helpers ----
+  public getStaffAttendance(): StaffAttendanceRecord[] {
+    return [...this.staffAttendance];
+  }
+  public saveStaffAttendanceLocal(item: StaffAttendanceRecord): void {
+    const idx = this.staffAttendance.findIndex(r => r.id === item.id);
+    if (idx >= 0) {
+      this.staffAttendance = this.staffAttendance.map(r => (r.id === item.id ? item : r));
+    } else {
+      this.staffAttendance = [item, ...this.staffAttendance];
+    }
+    setStored(STORAGE_KEYS.STAFF_ATTENDANCE, this.staffAttendance);
+    this.notify();
+  }
+  public deleteStaffAttendanceLocal(id: string): void {
+    this.staffAttendance = this.staffAttendance.filter(r => r.id !== id);
+    setStored(STORAGE_KEYS.STAFF_ATTENDANCE, this.staffAttendance);
+    this.notify();
+  }
+
+  // ---- Staff Payroll Local Helpers ----
+  public getStaffPayroll(): StaffPayrollRecord[] {
+    return [...this.staffPayroll];
+  }
+  public saveStaffPayrollLocal(item: StaffPayrollRecord): void {
+    const idx = this.staffPayroll.findIndex(p => p.id === item.id);
+    if (idx >= 0) {
+      this.staffPayroll = this.staffPayroll.map(p => (p.id === item.id ? item : p));
+    } else {
+      this.staffPayroll = [item, ...this.staffPayroll];
+    }
+    setStored(STORAGE_KEYS.STAFF_PAYROLL, this.staffPayroll);
+    this.notify();
+  }
+  public deleteStaffPayrollLocal(id: string): void {
+    this.staffPayroll = this.staffPayroll.filter(p => p.id !== id);
+    setStored(STORAGE_KEYS.STAFF_PAYROLL, this.staffPayroll);
+    this.notify();
+  }
+
+  // ---- Session Evaluations Local Helpers ----
+  public getSessionEvaluations(): SessionEvaluation[] {
+    return [...this.sessionEvaluations];
+  }
+  public saveSessionEvaluationLocal(item: SessionEvaluation): void {
+    const idx = this.sessionEvaluations.findIndex(e => e.id === item.id);
+    if (idx >= 0) {
+      this.sessionEvaluations = this.sessionEvaluations.map(e => (e.id === item.id ? item : e));
+    } else {
+      this.sessionEvaluations = [item, ...this.sessionEvaluations];
+    }
+    setStored(STORAGE_KEYS.SESSION_EVALUATIONS, this.sessionEvaluations);
+    this.notify();
+  }
+  public deleteSessionEvaluationLocal(id: string): void {
+    this.sessionEvaluations = this.sessionEvaluations.filter(e => e.id !== id);
+    setStored(STORAGE_KEYS.SESSION_EVALUATIONS, this.sessionEvaluations);
     this.notify();
   }
 

@@ -12,13 +12,22 @@ export default defineConfig({
     {
       name: 'root-pwa-redirect',
       configureServer(server) {
-        server.middlewares.use((req, res, next) => {
-          if (req.url === '/manifest.json') {
-            req.url = '/The-Way/manifest.json';
-          } else if (req.url === '/manifest.webmanifest') {
-            req.url = '/The-Way/manifest.webmanifest';
-          } else if (req.url === '/sw.js') {
-            req.url = '/The-Way/sw.js';
+        const rootPwaPaths = new Set([
+          '/manifest.json',
+          '/manifest.webmanifest',
+          '/sw.js',
+          '/favicon.ico',
+          '/favicon.png',
+          '/favicon-32x32.png',
+          '/apple-touch-icon.png',
+          '/pwa-192x192.png',
+          '/pwa-512x512.png',
+          '/pwa-maskable-512x512.png',
+        ]);
+        server.middlewares.use((req, _res, next) => {
+          const cleanPath = req.url?.split('?')[0];
+          if (cleanPath && rootPwaPaths.has(cleanPath)) {
+            req.url = `/The-Way${req.url}`;
           }
           next();
         });

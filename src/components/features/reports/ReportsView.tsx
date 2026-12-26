@@ -17,7 +17,9 @@ import {
   Sparkles,
   BookOpen,
   Building2,
-  Clock
+  Clock,
+  Wallet,
+  UserCog
 } from 'lucide-react';
 import {
   BarChart,
@@ -48,6 +50,9 @@ export const ReportsView: React.FC = () => {
     rooms,
     subjects,
     teacherPayments,
+    expenses,
+    staffPayroll,
+    users,
     settings,
     addToast
   } = useApp();
@@ -265,6 +270,61 @@ export const ReportsView: React.FC = () => {
     });
   };
 
+  // 6. Export Expenses & Net Profit
+  const handleExportExpenses = (format: 'csv' | 'excel' | 'json') => {
+    const headers = ['التاريخ', 'العنوان', 'التصنيف', 'المبلغ', 'طريقة الدفع', 'ملاحظات'];
+    const rows = expenses.map(e => [
+      e.date,
+      e.title,
+      e.category,
+      e.amount,
+      e.paymentMethod,
+      e.notes || '-'
+    ]);
+    if (format === 'csv') {
+      downloadCSV('تقرير_المصروفات_وصافي_الربح_The_Way', headers, rows);
+    } else if (format === 'excel') {
+      downloadExcelHTML('تقرير_المصروفات_وصافي_الربح_The_Way', 'المصروفات التشغيلية', headers, rows);
+    } else {
+      downloadJSON('تقرير_المصروفات_وصافي_الربح_The_Way', expenses);
+    }
+    addToast({
+      type: 'success',
+      title: 'تم تصدير المصروفات وصافي الربح ✓',
+      message: `تم تصدير ${expenses.length} بند مصروف بنجاح`
+    });
+  };
+
+  // 7. Export Staff Payroll
+  const handleExportStaffPayroll = (format: 'csv' | 'excel' | 'json') => {
+    const headers = ['الشهر', 'الموظف', 'الراتب الأساسي', 'المكافآت', 'الخصومات', 'صافي الراتب', 'الحالة', 'تاريخ الصرف'];
+    const rows = staffPayroll.map(sp => {
+      const emp = users.find(u => u.id === sp.userId);
+      return [
+        sp.month,
+        emp?.name || sp.userId,
+        sp.baseSalary,
+        sp.bonuses,
+        sp.deductions,
+        sp.netSalary,
+        sp.status === 'paid' ? 'مصروف' : 'قيد الانتظار',
+        sp.paidDate || '-'
+      ];
+    });
+    if (format === 'csv') {
+      downloadCSV('تقرير_مسير_رواتب_الموظفين_The_Way', headers, rows);
+    } else if (format === 'excel') {
+      downloadExcelHTML('تقرير_مسير_رواتب_الموظفين_The_Way', 'مسير رواتب الموظفين', headers, rows);
+    } else {
+      downloadJSON('تقرير_مسير_رواتب_الموظفين_The_Way', staffPayroll);
+    }
+    addToast({
+      type: 'success',
+      title: 'تم تصدير مسير الرواتب ✓',
+      message: `تم تصدير ${staffPayroll.length} سجل راتب بنجاح`
+    });
+  };
+
   return (
     <div className="space-y-6 text-right">
       {/* Top Header */}
@@ -444,7 +504,7 @@ export const ReportsView: React.FC = () => {
                 <h3 className="font-black text-lg">بوابة تصدير التقارير المتوافقة مع برنامج Excel</h3>
               </div>
               <p className="text-xs text-indigo-200 max-w-2xl leading-relaxed">
-                جميع ملفات Excel و CSV مصممة بترميز (UTF-8 with BOM) لضمان ظهور النصوص العربية بوضوح تام وبدون تشفير غير مفهوم.
+                جميع ملفات Excel (.xlsx) أصلية ومنسقة من اليمين لليسار (RTL) مع ضبط تلقائي لعرض الأعمدة، كما تدعم ملفات CSV ترميز UTF-8 للعربية.
               </p>
             </div>
           </div>
@@ -472,7 +532,7 @@ export const ReportsView: React.FC = () => {
                   className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Excel (.xls)</span>
+                  <span>Excel (.xlsx)</span>
                 </button>
                 <button
                   onClick={() => handleExportStudents('csv')}
@@ -512,7 +572,7 @@ export const ReportsView: React.FC = () => {
                   className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Excel (.xls)</span>
+                  <span>Excel (.xlsx)</span>
                 </button>
                 <button
                   onClick={() => handleExportFinancials('csv')}
@@ -552,7 +612,7 @@ export const ReportsView: React.FC = () => {
                   className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Excel (.xls)</span>
+                  <span>Excel (.xlsx)</span>
                 </button>
                 <button
                   onClick={() => handleExportAttendance('csv')}
@@ -592,7 +652,7 @@ export const ReportsView: React.FC = () => {
                   className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Excel (.xls)</span>
+                  <span>Excel (.xlsx)</span>
                 </button>
                 <button
                   onClick={() => handleExportContracts('csv')}
@@ -632,7 +692,7 @@ export const ReportsView: React.FC = () => {
                   className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Excel (.xls)</span>
+                  <span>Excel (.xlsx)</span>
                 </button>
                 <button
                   onClick={() => handleExportTeacherEarnings('csv')}
@@ -644,6 +704,86 @@ export const ReportsView: React.FC = () => {
                 <button
                   onClick={() => handleExportTeacherEarnings('json')}
                   className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl"
+                  title="تصدير JSON"
+                >
+                  <FileJson className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Card 6: Expenses & Net Profit */}
+            <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between space-y-4">
+              <div>
+                <div className="w-12 h-12 rounded-2xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 flex items-center justify-center mb-3">
+                  <Wallet className="w-6 h-6" />
+                </div>
+                <h4 className="font-black text-base text-slate-900 dark:text-white">تقرير المصروفات وصافي الربح</h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  بنود المصروفات التشغيلية (إيجار، مرافق، دعاية، صيانة) لحساب صافي الربح بدقة.
+                </p>
+                <div className="mt-3 text-xs font-bold text-slate-700 dark:text-slate-300">
+                  عدد البنود: <span className="text-rose-600 dark:text-rose-400">{expenses.length} بند</span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
+                <button
+                  onClick={() => handleExportExpenses('excel')}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Excel (.xlsx)</span>
+                </button>
+                <button
+                  onClick={() => handleExportExpenses('csv')}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl transition-all cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>CSV</span>
+                </button>
+                <button
+                  onClick={() => handleExportExpenses('json')}
+                  className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl cursor-pointer"
+                  title="تصدير JSON"
+                >
+                  <FileJson className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Card 7: Staff Payroll */}
+            <div className="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-xs flex flex-col justify-between space-y-4">
+              <div>
+                <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mb-3">
+                  <UserCog className="w-6 h-6" />
+                </div>
+                <h4 className="font-black text-base text-slate-900 dark:text-white">مسير رواتب الموظفين الإداريين</h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  الراتب الأساسي والمكافآت والخصومات وصافي الراتب وحالة الصرف لكل موظف.
+                </p>
+                <div className="mt-3 text-xs font-bold text-slate-700 dark:text-slate-300">
+                  عدد السجلات: <span className="text-indigo-600 dark:text-indigo-400">{staffPayroll.length} سجل</span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
+                <button
+                  onClick={() => handleExportStaffPayroll('excel')}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition-all cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Excel (.xlsx)</span>
+                </button>
+                <button
+                  onClick={() => handleExportStaffPayroll('csv')}
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl transition-all cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>CSV</span>
+                </button>
+                <button
+                  onClick={() => handleExportStaffPayroll('json')}
+                  className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-xl cursor-pointer"
                   title="تصدير JSON"
                 >
                   <FileJson className="w-4 h-4" />

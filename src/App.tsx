@@ -11,7 +11,6 @@ import { AnnouncementsBar } from './components/layout/AnnouncementsBar';
 import { ToastContainer } from './components/layout/ToastContainer';
 import { GlobalSearchModal } from './components/layout/GlobalSearchModal';
 import { LoginView } from './components/auth/LoginView';
-import { InstallAppButton } from './components/common/InstallAppPrompt';
 
 // Modals
 import { ReceiptModal } from './components/common/ReceiptModal';
@@ -37,6 +36,8 @@ import { AssignmentsView } from './components/features/assignments/AssignmentsVi
 import { ContractsView } from './components/features/contracts/ContractsView';
 import { PaymentsView } from './components/features/payments/PaymentsView';
 import { TeacherPaymentsView } from './components/features/payments/TeacherPaymentsView';
+import { ExpensesView } from './components/features/expenses/ExpensesView';
+import { StaffPayrollView } from './components/features/staff/StaffPayrollView';
 import { RoomsView } from './components/features/rooms/RoomsView';
 import { SubjectsView } from './components/features/subjects/SubjectsView';
 import { ReportsView } from './components/features/reports/ReportsView';
@@ -271,6 +272,10 @@ const MainContent: React.FC = () => {
 
               {activeTab === 'teacher_payments' && canViewSection('teacher_payments') && <TeacherPaymentsView />}
 
+              {activeTab === 'expenses' && canViewSection('expenses') && <ExpensesView />}
+
+              {activeTab === 'staff_payroll' && canViewSection('staff_payroll') && <StaffPayrollView />}
+
               {activeTab === 'rooms' && canViewSection('rooms') && <RoomsView />}
 
               {activeTab === 'subjects' && canViewSection('subjects') && <SubjectsView />}
@@ -354,9 +359,6 @@ const MainContent: React.FC = () => {
         }}
         targetUser={editProfileTargetUser}
       />
-
-      {/* 4U Floating Install Action Button */}
-      <InstallAppButton variant="floating" />
 
       {/* Interactive Toast Notifications */}
       <ToastContainer />

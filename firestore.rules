@@ -153,6 +153,37 @@ service cloud.firestore {
              data.amount is number;
     }
 
+    function isValidExpense(data) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
+             data.category is string && data.category.size() <= 64 &&
+             data.amount is number && data.amount >= 0 &&
+             data.date is string && data.date.size() <= 32;
+    }
+
+    function isValidStaffAttendance(data) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 256 &&
+             data.date is string && data.date.size() <= 32 &&
+             data.status is string && data.status in ['present', 'late', 'absent', 'leave'];
+    }
+
+    function isValidStaffPayroll(data) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 256 &&
+             data.month is string && data.month.size() <= 16 &&
+             data.netSalary is number &&
+             data.status is string && data.status in ['pending', 'paid'];
+    }
+
+    function isValidSessionEvaluation(data) {
+      return data.id is string && data.id.size() <= 128 &&
+             data.sessionId is string && data.sessionId.size() <= 128 &&
+             data.studentId is string && data.studentId.size() <= 128 &&
+             data.date is string && data.date.size() <= 32 &&
+             data.level is string && data.level in ['excellent', 'good', 'needs_improvement'];
+    }
+
     function isValidUser(data) {
       return data.name is string && data.name.size() > 0 && data.name.size() <= 200 &&
              data.email is string && data.email.size() > 3 && data.email.size() <= 256 &&
@@ -296,6 +327,30 @@ service cloud.firestore {
       allow get, list: if isAuthorizedUser();
       allow create, update: if isAuthorizedUser() && isValidId(paymentId) && isValidTeacherPayment(incoming());
       allow delete: if isAuthorizedUser() && isValidId(paymentId);
+    }
+
+    match /expenses/{expenseId} {
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(expenseId) && isValidExpense(incoming());
+      allow delete: if isAdmin() && isValidId(expenseId);
+    }
+
+    match /staffAttendance/{recordId} {
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(recordId) && isValidStaffAttendance(incoming());
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+
+    match /staffPayroll/{payrollId} {
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAdmin() && isValidId(payrollId) && isValidStaffPayroll(incoming());
+      allow delete: if isAdmin() && isValidId(payrollId);
+    }
+
+    match /sessionEvaluations/{evalId} {
+      allow get, list: if isAuthorizedUser();
+      allow create, update: if isAuthorizedUser() && isValidId(evalId) && isValidSessionEvaluation(incoming());
+      allow delete: if isAuthorizedUser() && isValidId(evalId);
     }
 
     match /admins/{adminId} {

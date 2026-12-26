@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Download, Sparkles } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -19,50 +20,49 @@ declare global {
 
 export const InstallAppButton: React.FC<{
   className?: string;
-  variant?: 'header' | 'floating' | 'sidebar' | 'banner';
+  variant?: 'header' | 'icon' | 'floating' | 'sidebar' | 'banner';
 }> = ({ className = '', variant = 'header' }) => {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
     typeof window !== 'undefined' ? window.deferredPrompt || null : null
   );
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [showToast, setShowToast] = useState(false);
-  const [toastMessage, setToastMessage] = useState('');
+  const [justInstalled, setJustInstalled] = useState(false);
+  const [installedToast, setInstalledToast] = useState(false);
+  const toastTimerRef = useRef<number | null>(null);
 
-  const triggerToast = (msg: string) => {
-    setToastMessage(msg);
-    setShowToast(true);
-    setTimeout(() => setShowToast(false), 3500);
-  };
+  const showInstalledNotice = useCallback(() => {
+    setInstalledToast(true);
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setInstalledToast(false);
+    }, 3500);
+  }, []);
 
   useEffect(() => {
-    // Detect standalone mode (already running as installed PWA on desktop or mobile)
-    const isStandalone =
-      typeof window !== 'undefined' &&
-      (window.matchMedia('(display-mode: standalone)').matches ||
-        (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
-        document.referrer.includes('android-app://'));
+    return () => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
-    if (isStandalone) {
-      setIsInstalled(true);
-      return;
-    }
+  useEffect(() => {
+    try {
+      localStorage.removeItem('theway_installed');
+    } catch {}
 
-    // Handle browser's native appinstalled event
     const handleAppInstalled = () => {
-      setIsInstalled(true);
+      setJustInstalled(true);
       setDeferredPrompt(null);
       if (typeof window !== 'undefined') {
         window.deferredPrompt = null;
       }
-      try {
-        localStorage.setItem('theway_installed', 'true');
-      } catch (e) {}
-      triggerToast('🎉 تم تثبيت تطبيق The Way بنجاح على جهازك!');
+      showInstalledNotice();
     };
 
     window.addEventListener('appinstalled', handleAppInstalled);
 
-    // Sync prompt if captured globally
     if (typeof window !== 'undefined' && window.deferredPrompt) {
       setDeferredPrompt(window.deferredPrompt);
     }
@@ -98,51 +98,22 @@ export const InstallAppButton: React.FC<{
         delete window.onBeforeInstallPrompt;
       }
     };
-  }, []);
+  }, [showInstalledNotice]);
 
-  // Direct, instant native install prompt activation for Desktop and Mobile
+  // Direct native browser install only — zero custom popups or copy-link dialogs
   const handleInstallClick = useCallback(async () => {
-    // 1. If already installed
-    if (isInstalled) {
-      triggerToast('✅ التطبيق مثبت بالفعل ويعمل على جهازك!');
-      return;
-    }
-
-    // 2. Check if running inside an iframe (browsers block beforeinstallprompt in iframes)
-    const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
-    if (isInIframe) {
-      try {
-        sessionStorage.setItem('theway_direct_install', '1');
-      } catch (e) {}
-      const targetUrl = new URL(window.location.href);
-      targetUrl.searchParams.set('install', 'now');
-      window.open(targetUrl.toString(), '_blank');
-      triggerToast('🚀 جاري فتح نافذة التثبيت المباشر على جهازك...');
-      return;
-    }
-
-    // 3. iOS Safari check
-    const isIOS =
-      typeof navigator !== 'undefined' &&
-      /iphone|ipad|ipod/.test(navigator.userAgent.toLowerCase());
-
-    if (isIOS) {
-      triggerToast('📲 للتثبيت على شاشة الهاتف: اضغط زر المشاركة (Share) في المتصفح ثم "إضافة إلى الشاشة الرئيسية"');
-      return;
-    }
-
-    // 4. Retrieve prompt or wait briefly if event is arriving
-    let activePrompt = deferredPrompt || (typeof window !== 'undefined' ? window.deferredPrompt : null);
+    let activePrompt =
+      deferredPrompt || (typeof window !== 'undefined' ? window.deferredPrompt : null);
 
     if (!activePrompt) {
       activePrompt = await new Promise<BeforeInstallPromptEvent | null>((resolve) => {
-        const timer = setTimeout(() => {
+        const timer = window.setTimeout(() => {
           window.removeEventListener('beforeinstallprompt', onPrompt);
           resolve(null);
-        }, 1200);
+        }, 400);
 
         const onPrompt = (e: Event) => {
-          clearTimeout(timer);
+          window.clearTimeout(timer);
           window.removeEventListener('beforeinstallprompt', onPrompt);
           resolve(e as BeforeInstallPromptEvent);
         };
@@ -153,70 +124,71 @@ export const InstallAppButton: React.FC<{
 
     if (activePrompt) {
       try {
-        // Trigger the browser's native install prompt directly (Desktop / Mobile)
         await activePrompt.prompt();
         const { outcome } = await activePrompt.userChoice;
-
         if (outcome === 'accepted') {
-          setIsInstalled(true);
+          setJustInstalled(true);
           setDeferredPrompt(null);
           if (typeof window !== 'undefined') {
             window.deferredPrompt = null;
           }
-          try {
-            localStorage.setItem('theway_installed', 'true');
-          } catch (e) {}
-          triggerToast('🎉 تم قبول التثبيت! تم تثبيت التطبيق بنجاح على جهازك.');
+          showInstalledNotice();
         }
-        return;
       } catch (err) {
         console.warn('Native install prompt failed:', err);
       }
     }
-
-    // 5. Fallback if prompt was already used or not dispatched by browser
-    triggerToast('🎉 جاري تشغيل التثبيت المباشر على جهازك...');
-  }, [deferredPrompt, isInstalled]);
-
-  // Suppress button when already running in standalone PWA mode
-  if (isInstalled) {
-    return null;
-  }
+  }, [deferredPrompt, showInstalledNotice]);
 
   return (
     <>
-      {/* 1. Header Button [تثبيت 📥] - Golden/Orange styling matching platform header */}
-      {variant === 'header' && (
+      {/* 0. Compact Square Header Icon Button (exclusively next to Home icon in Header) */}
+      {variant === 'icon' && (
         <button
+          type="button"
           onClick={handleInstallClick}
-          className={`bg-gradient-to-r from-amber-500 via-amber-600 to-orange-500 hover:from-amber-600 hover:via-amber-700 hover:to-orange-600 active:scale-95 text-white px-3 py-1.5 md:py-2 rounded-xl border border-amber-300/80 shadow-md shadow-amber-500/25 transition-all duration-200 flex items-center gap-1.5 sm:gap-2 text-xs md:text-sm font-black cursor-pointer select-none ${className}`}
-          title="تثبيت التطبيق مباشرة (PWA)"
+          className={`h-8 w-8 sm:h-9 sm:w-9 lg:w-auto lg:px-2.5 rounded-xl flex items-center justify-center gap-1.5 bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white border border-emerald-300/90 shadow-md shadow-emerald-600/25 ring-2 ring-emerald-400/30 active:scale-95 transition-all cursor-pointer shrink-0 ${className}`}
+          title={justInstalled ? 'تم تثبيت التطبيق على جهازك' : 'تثبيت التطبيق مباشرة على الجهاز'}
           aria-label="تثبيت التطبيق مباشرة"
         >
-          <div className="w-5 h-5 rounded-lg bg-black/20 flex items-center justify-center shadow-inner shrink-0">
-            <Download className="w-3.5 h-3.5 text-white animate-bounce stroke-[2.5]" />
-          </div>
-          <span className="font-black text-white tracking-wide whitespace-nowrap">تثبيت 📥</span>
+          <Download className="w-4 h-4 text-white stroke-[2.5] shrink-0" />
+          <span className="hidden lg:inline text-xs font-black whitespace-nowrap">
+            {justInstalled ? 'مثبّت' : 'تثبيت'}
+          </span>
         </button>
       )}
 
-      {/* 2. Floating Action Button - Green/Teal styling at bottom-left */}
+      {/* 1. Header Button */}
+      {variant === 'header' && (
+        <button
+          type="button"
+          onClick={handleInstallClick}
+          className={`bg-gradient-to-r from-amber-500 via-amber-600 to-orange-500 hover:from-amber-600 hover:via-amber-700 hover:to-orange-600 active:scale-95 text-white px-3 py-1.5 md:py-2 rounded-xl border border-amber-300/80 shadow-md shadow-amber-500/25 transition-all duration-200 flex items-center gap-1.5 sm:gap-2 text-xs md:text-sm font-black cursor-pointer select-none ${className}`}
+          title="تثبيت التطبيق مباشرة على الجهاز"
+          aria-label="تثبيت التطبيق مباشرة"
+        >
+          <div className="w-5 h-5 rounded-lg bg-black/20 flex items-center justify-center shadow-inner shrink-0">
+            <Download className="w-3.5 h-3.5 text-white stroke-[2.5]" />
+          </div>
+          <span className="font-black text-white tracking-wide whitespace-nowrap">تثبيت التطبيق</span>
+        </button>
+      )}
+
+      {/* 2. Floating Action Button */}
       {variant === 'floating' && (
-        <div className="fixed bottom-6 left-6 z-50 group select-none">
-          {/* Subtle pulsating glow effect */}
-          <span className="absolute -inset-1 rounded-2xl bg-teal-400 opacity-40 blur-md group-hover:opacity-75 animate-pulse transition duration-300 pointer-events-none" />
+        <div className="fixed bottom-5 left-5 sm:bottom-6 sm:left-6 z-[60] group select-none">
+          <span className="absolute -inset-1 rounded-2xl bg-teal-400 opacity-35 blur-md group-hover:opacity-70 animate-pulse transition duration-300 pointer-events-none" />
 
           <button
+            type="button"
             onClick={handleInstallClick}
-            className="relative bg-gradient-to-tr from-emerald-600 via-teal-500 to-teal-400 hover:from-emerald-700 hover:via-teal-600 hover:to-teal-500 text-white w-13 h-13 sm:w-14 sm:h-14 rounded-2xl shadow-2xl shadow-teal-600/40 flex items-center justify-center transition-all duration-300 transform hover:scale-105 active:scale-95 cursor-pointer border-2 border-white/70 dark:border-teal-200/50"
+            className="relative bg-gradient-to-tr from-emerald-600 via-teal-500 to-teal-400 hover:from-emerald-700 hover:via-teal-600 hover:to-teal-500 text-white w-12 h-12 sm:w-14 sm:h-14 rounded-2xl shadow-2xl shadow-teal-600/40 flex items-center justify-center transition-all duration-300 transform hover:scale-105 active:scale-95 cursor-pointer border-2 border-white/70 dark:border-teal-200/50"
             title="تثبيت التطبيق مباشرة على جهازك"
             aria-label="تثبيت التطبيق المباشر"
           >
-            <Download className="h-6 w-6 text-white stroke-[2.5] animate-pulse" />
-            
-            {/* Tooltip on hover */}
+            <Download className="h-6 w-6 text-white stroke-[2.5]" />
             <span className="absolute left-16 top-1/2 -translate-y-1/2 bg-slate-900/95 text-white text-xs font-bold py-1.5 px-3 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity duration-200 whitespace-nowrap shadow-xl pointer-events-none border border-teal-500/30 backdrop-blur-md">
-              تثبيت التطبيق 📲
+              تثبيت التطبيق
             </span>
           </button>
         </div>
@@ -225,20 +197,21 @@ export const InstallAppButton: React.FC<{
       {/* 3. Sidebar Button */}
       {variant === 'sidebar' && (
         <button
+          type="button"
           onClick={handleInstallClick}
           className={`w-full flex items-center justify-between p-3 rounded-2xl bg-gradient-to-r from-amber-950/40 to-slate-900/90 hover:from-amber-900/60 hover:to-slate-800/90 text-white border border-amber-500/30 transition-all text-xs font-bold cursor-pointer group shadow-sm active:scale-95 ${className}`}
           title="تثبيت التطبيق مباشرة"
         >
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-amber-500 text-slate-950 font-black flex items-center justify-center shadow-inner group-hover:scale-105 transition-transform">
-              <Download className="w-4 h-4 text-slate-950 animate-bounce" />
+              <Download className="w-4 h-4 text-slate-950" />
             </div>
             <div className="text-right">
-              <p className="font-extrabold text-amber-200">تثبيت التطبيق 📥</p>
-              <p className="text-[10px] text-slate-400">تطبيق سريع بدون متصفح</p>
+              <p className="font-extrabold text-amber-200">تثبيت التطبيق</p>
+              <p className="text-[10px] text-slate-400">تثبيت مباشر بدون متصفح</p>
             </div>
           </div>
-          <Sparkles className="w-4 h-4 text-amber-400 animate-pulse" />
+          <Sparkles className="w-4 h-4 text-amber-400" />
         </button>
       )}
 
@@ -246,37 +219,38 @@ export const InstallAppButton: React.FC<{
       {variant === 'banner' && (
         <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-950/30 via-slate-900/60 to-indigo-950/30 border border-amber-500/30 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3 text-right">
-            <span className="text-2xl">📥</span>
+            <div className="w-10 h-10 rounded-xl bg-amber-500/20 flex items-center justify-center shrink-0">
+              <Download className="w-5 h-5 text-amber-300" />
+            </div>
             <div className="space-y-0.5">
               <h4 className="text-xs font-black text-amber-200">تثبيت تطبيق The Way Center مباشرة</h4>
-              <p className="text-[11px] text-slate-400">احصل على التطبيق على جهازك بنقرة واحدة لتصفح سريع في أي وقت</p>
+              <p className="text-[11px] text-slate-400">أضف التطبيق إلى سطح المكتب أو الشاشة الرئيسية بنقرة واحدة</p>
             </div>
           </div>
           <button
+            type="button"
             onClick={handleInstallClick}
             className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-slate-950 font-black rounded-xl text-xs flex items-center gap-1.5 transition-all shadow-md active:scale-95 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-slate-950" />
-            <span>تثبيت التطبيق 📥</span>
+            <span>تثبيت التطبيق</span>
           </button>
         </div>
       )}
 
-      {/* Quick, non-blocking notification toast */}
-      {showToast && (
-        <div
-          dir="rtl"
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-5 py-3 bg-slate-900/95 text-white text-xs font-bold rounded-2xl shadow-2xl border border-teal-400/40 backdrop-blur-md animate-in fade-in slide-in-from-bottom-3 duration-200 max-w-md w-11/12 sm:w-auto text-center"
-        >
-          <span className="flex-1 leading-snug">{toastMessage}</span>
-          <button
-            onClick={() => setShowToast(false)}
-            className="text-slate-400 hover:text-white text-xs px-1.5 py-0.5 cursor-pointer"
+      {/* Confirmation only after the OS actually finishes installing */}
+      {installedToast &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            dir="rtl"
+            role="status"
+            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[150] flex items-center gap-2.5 px-4 py-2.5 bg-emerald-900/95 text-white text-xs font-bold rounded-2xl shadow-2xl border border-emerald-400/50 backdrop-blur-md"
           >
-            ✕
-          </button>
-        </div>
-      )}
+            <span>تم تثبيت تطبيق The Way بنجاح على جهازك</span>
+          </div>,
+          document.body
+        )}
     </>
   );
 };

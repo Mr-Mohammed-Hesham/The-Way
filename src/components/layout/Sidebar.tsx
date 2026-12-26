@@ -22,11 +22,12 @@ import {
   Eye,
   LogOut,
   ChevronLeft,
-  RefreshCw
+  RefreshCw,
+  Wallet,
+  UserCog
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { AppSection } from '../../types';
-import { InstallAppButton } from '../common/InstallAppPrompt';
 import { TeachingFilesButton } from '../common/TeachingFilesButton';
 import { ConfirmModal } from '../common/ConfirmModal';
 
@@ -119,6 +120,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
       id: 'teacher_payments',
       label: 'مستحقات المدرسين',
       icon: Banknote
+    },
+    {
+      id: 'expenses',
+      label: 'المصروفات وصافي الربح',
+      icon: Wallet
+    },
+    {
+      id: 'staff_payroll',
+      label: 'حضور ورواتب الموظفين',
+      icon: UserCog
     },
     {
       id: 'rooms',
@@ -272,13 +283,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
         </nav>
 
         {/* Teaching Files Drive Quick Link (Teachers & Admin) */}
-        <div className="relative z-10 px-3 pt-2">
+        <div className="relative z-10 px-3 py-2">
           <TeachingFilesButton variant="sidebar" user={currentUser} />
-        </div>
-
-        {/* Install App Sidebar Action */}
-        <div className="relative z-10 p-3 border-t border-white/10 bg-black/15">
-          <InstallAppButton variant="sidebar" />
         </div>
 
         {/* Footer Summary / Quick Info, Refresh & Logout */}

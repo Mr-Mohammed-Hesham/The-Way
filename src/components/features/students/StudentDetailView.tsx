@@ -22,10 +22,12 @@ import {
   Download,
   BookOpen,
   Sparkles,
-  X
+  X,
+  UserCheck
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { Badge } from '../../common/Badge';
+import { ParentSummaryModal } from '../../common/ParentSummaryModal';
 import {
   formatCurrency,
   formatArabicDate,
@@ -58,6 +60,7 @@ export const StudentDetailView: React.FC<StudentDetailViewProps> = ({
     sessions,
     attendance,
     payments,
+    sessionEvaluations,
     settings,
     setActiveQRStudent,
     setActiveReceiptPayment,
@@ -79,6 +82,7 @@ export const StudentDetailView: React.FC<StudentDetailViewProps> = ({
   const student = students.find(s => s.id === studentId);
 
   const [isAddingSubject, setIsAddingSubject] = useState(false);
+  const [isParentSummaryOpen, setIsParentSummaryOpen] = useState(false);
   const [manualSubjectName, setManualSubjectName] = useState('');
   const [manualSubjectCode, setManualSubjectCode] = useState('');
   const [manualSubjectPrice, setManualSubjectPrice] = useState('');
@@ -100,6 +104,7 @@ export const StudentDetailView: React.FC<StudentDetailViewProps> = ({
   const studentAttendance = attendance.filter(a => a.studentId === student.id);
   const studentAssignments = assignments.filter(a => a.studentId === student.id);
   const studentSessions = sessions.filter(s => s.studentIds.includes(student.id));
+  const studentEvaluations = sessionEvaluations.filter(ev => ev.studentId === student.id);
 
   // Calculations
   const totalContractedSessions = studentContracts.reduce((acc, c) => acc + c.totalSessions, 0);
@@ -124,7 +129,15 @@ export const StudentDetailView: React.FC<StudentDetailViewProps> = ({
           <span>العودة لقائمة الطلاب</span>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setIsParentSummaryOpen(true)}
+            className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-2xl shadow-xs transition-colors cursor-pointer"
+          >
+            <UserCheck className="w-4 h-4" />
+            <span>بوابة / ملخص ولي الأمر</span>
+          </button>
+
           <button
             onClick={() => setActiveQRStudent(student)}
             className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-2xl shadow-xs transition-colors cursor-pointer"
@@ -728,6 +741,19 @@ export const StudentDetailView: React.FC<StudentDetailViewProps> = ({
           </div>
         </div>
       )}
+
+      <ParentSummaryModal
+        isOpen={isParentSummaryOpen}
+        onClose={() => setIsParentSummaryOpen(false)}
+        student={student}
+        attendanceRate={attendancePercentage}
+        remainingSessions={remainingSessions}
+        totalPaid={totalPaid}
+        outstandingBalance={outstandingBalance}
+        contracts={studentContracts}
+        payments={studentPayments}
+        evaluations={studentEvaluations}
+      />
     </div>
   );
 };

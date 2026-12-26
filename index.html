@@ -45,10 +45,10 @@
     <!-- Link Preview Image for Messengers -->
     <link rel="image_src" href="/The-Way/logo.png" />
 
-    <!-- Favicon & PWA Icons (All using logo) -->
+    <!-- Favicon & PWA Icons (Generated from logo) -->
+    <link rel="icon" type="image/png" sizes="32x32" href="/The-Way/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="64x64" href="/The-Way/favicon.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/The-Way/logo.png" />
-    <link rel="icon" type="image/svg+xml" href="/The-Way/logo.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/The-Way/pwa-192x192.png" />
     <link rel="shortcut icon" href="/The-Way/favicon.ico" />
     <link
       rel="apple-touch-icon"
@@ -102,26 +102,10 @@
         if (window.onBeforeInstallPrompt) {
           window.onBeforeInstallPrompt(e);
         }
-
-        // Direct native prompt on page if requested via install=now or storage
-        try {
-          var urlParams = new URLSearchParams(window.location.search);
-          if (urlParams.get('install') === 'now' || sessionStorage.getItem('theway_direct_install') === '1') {
-            sessionStorage.removeItem('theway_direct_install');
-            setTimeout(function() {
-              if (window.deferredPrompt) {
-                window.deferredPrompt.prompt().catch(function() {});
-              }
-            }, 300);
-          }
-        } catch (err) {}
       });
 
       window.addEventListener('appinstalled', () => {
         window.deferredPrompt = null;
-        try {
-          localStorage.setItem('theway_installed', 'true');
-        } catch(e) {}
         window.dispatchEvent(
           new CustomEvent('theway:pwa-installed')
         );

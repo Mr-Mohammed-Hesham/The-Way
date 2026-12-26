@@ -24,14 +24,19 @@ import {
   Building2,
   ChevronLeft,
   Flame,
-  Layers
+  Layers,
+  Wallet,
+  MessageCircle,
+  ClipboardCheck
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { StatCard } from '../../common/StatCard';
 import { Badge } from '../../common/Badge';
 import { TeachingFilesButton } from '../../common/TeachingFilesButton';
 import { TheWayLogo } from '../../common/TheWayLogo';
+import { UserRole } from '../../../types';
 import { formatCurrency, formatTime12h, calculateAttendancePercentage } from '../../../utils/formatters';
+import { buildContractReminderMessage, buildWhatsAppUrl } from '../../../utils/whatsapp';
 import {
   ResponsiveContainer,
   BarChart,
@@ -65,6 +70,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     attendance,
     contracts,
     payments,
+    teacherPayments,
+    expenses,
+    staffPayroll,
     subjects,
     rooms,
     notifications,
@@ -79,7 +87,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     processStudentCodeAttendance,
     settings,
     currentUser,
-    canEditSection
+    canEditSection,
+    canViewSection
   } = useApp();
 
   const [auditFilterDept, setAuditFilterDept] = useState<string>('all');
@@ -112,9 +121,33 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const totalOutstanding = Math.max(0, totalContractValue - totalRevenue);
 
   // Contracts alert stats
-  const expiringContractsCount = contracts.filter(
+  const expiringContracts = contracts.filter(
     c => c.status === 'expiring_soon' || (c.status === 'active' && c.totalSessions - c.usedSessions <= 3)
-  ).length;
+  );
+  const expiringContractsCount = expiringContracts.length;
+
+  // Monthly Net Profit summary
+  const currentMonth = todayStr.slice(0, 7);
+  const monthRevenue = payments
+    .filter(p => (p.date || '').startsWith(currentMonth))
+    .reduce((acc, p) => acc + p.amount, 0);
+  const monthTeacherPayouts = teacherPayments
+    .filter(tp => (tp.date || '').startsWith(currentMonth))
+    .reduce((acc, tp) => acc + tp.amount, 0);
+  const monthExpenses = expenses
+    .filter(e => (e.date || '').startsWith(currentMonth))
+    .reduce((acc, e) => acc + e.amount, 0);
+  const monthStaffPayroll = staffPayroll
+    .filter(sp => sp.month === currentMonth && sp.status === 'paid')
+    .reduce((acc, sp) => acc + sp.netSalary, 0);
+  const monthNetProfit = monthRevenue - monthTeacherPayouts - monthExpenses - monthStaffPayroll;
+
+  // Teacher-specific today sessions
+  const teacherTodaySessions = todaySessions.filter(ses => {
+    if (currentUser.teacherId && ses.teacherId === currentUser.teacherId) return true;
+    const tName = teachersMap[ses.teacherId] || '';
+    return tName && currentUser.name && tName.trim() === currentUser.name.trim();
+  });
 
   // Room Occupancy
   const occupiedRoomIds = new Set(liveSessions.map(s => s.roomId));
@@ -255,6 +288,162 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Teaching Files Drive Feature Banner (Teachers & Management) */}
       <TeachingFilesButton variant="dashboard" user={currentUser} />
+
+      {/* Role-Tailored Panel: Teacher Today's Focus */}
+      {currentUser.role === UserRole.TEACHER && (
+        <div className="bg-white dark:bg-slate-800 rounded-3xl p-5 sm:p-6 border border-indigo-200 dark:border-indigo-800/70 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-2xl bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                <ClipboardCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                  لوحة المدرس اليوم ({teacherTodaySessions.length} حصة)
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  حصصك المجدولة لليوم مع وصول سريع لتسجيل الحضور وتقييم الطلاب
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setActiveTab('sessions')}
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+            >
+              فتح الجدول والتقييم
+            </button>
+          </div>
+          {teacherTodaySessions.length === 0 ? (
+            <p className="text-xs text-slate-500 bg-slate-50 dark:bg-slate-900/50 rounded-2xl p-4 text-center">
+              لا توجد حصص مرتبطة بحسابك اليوم.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {teacherTodaySessions.map(ses => (
+                <div
+                  key={ses.id}
+                  className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-black text-slate-900 dark:text-white truncate">{ses.title}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {formatTime12h(ses.startTime)} - {formatTime12h(ses.endTime)} • {roomsMap[ses.roomId] || 'قاعة'} • {ses.studentIds.length} طالب
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setActiveTab('attendance')}
+                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300 font-bold shrink-0 cursor-pointer"
+                  >
+                    الحضور
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Role-Tailored Panel: Reception Quick Desk */}
+      {currentUser.role === UserRole.RECEPTION && (
+        <div className="bg-white dark:bg-slate-800 rounded-3xl p-5 sm:p-6 border border-emerald-200 dark:border-emerald-800/70 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-2xl bg-emerald-50 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                <Clock className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+                  مكتب الاستقبال السريع
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  حصص اليوم الجارية/القادمة والعقود القريبة من الانتهاء للتذكير الفوري عبر واتساب
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setActiveTab('contracts')}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+            >
+              إدارة العقود
+            </button>
+          </div>
+          {expiringContracts.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {expiringContracts.slice(0, 4).map(cnt => {
+                const st = students.find(s => s.id === cnt.studentId);
+                const remSessions = Math.max(0, cnt.totalSessions - cnt.usedSessions);
+                const paidForCnt = payments.filter(p => p.contractId === cnt.id).reduce((a, p) => a + p.amount, 0);
+                const remAmount = Math.max(0, cnt.totalPrice - paidForCnt);
+                const waUrl = st
+                  ? buildWhatsAppUrl(
+                      st.parent?.whatsapp || st.parent?.phone,
+                      buildContractReminderMessage({
+                        centerName: settings.centerName,
+                        student: st,
+                        contract: cnt,
+                        remainingSessions: remSessions,
+                        remainingAmount: remAmount,
+                        currency: settings.currency
+                      })
+                    )
+                  : null;
+                return (
+                  <div
+                    key={cnt.id}
+                    className="p-3.5 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-black text-slate-900 dark:text-white truncate">
+                        {st?.name || 'طالب'} <span className="font-mono text-[10px] text-amber-700">({cnt.contractNumber})</span>
+                      </p>
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                        متبقي {remSessions} حصة
+                      </p>
+                    </div>
+                    {waUrl && (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shrink-0"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>تذكير</span>
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Monthly Net Profit Strip (Admin / Accountant) */}
+      {(currentUser.role === UserRole.ADMIN || currentUser.role === UserRole.SUPER_ADMIN || currentUser.role === UserRole.ACCOUNTANT) && canViewSection('expenses') && (
+        <div
+          onClick={() => setActiveTab('expenses')}
+          className="cursor-pointer rounded-3xl p-4 sm:p-5 bg-gradient-to-l from-slate-900 via-slate-800 to-indigo-950 text-white border border-slate-700/80 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-amber-400/50 transition-all"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
+              <Wallet className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-300 font-bold">صافي ربح شهر {currentMonth}</p>
+              <p className={`text-xl font-black font-mono ${monthNetProfit >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                {formatCurrency(monthNetProfit, settings.currency)}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-300">
+            <span>الإيرادات: <strong className="text-emerald-300 font-mono">{formatCurrency(monthRevenue, settings.currency)}</strong></span>
+            <span>المصروفات التشغيلية: <strong className="text-rose-300 font-mono">{formatCurrency(monthExpenses, settings.currency)}</strong></span>
+            <span>المدرسين والرواتب: <strong className="text-amber-300 font-mono">{formatCurrency(monthTeacherPayouts + monthStaffPayroll, settings.currency)}</strong></span>
+            <span className="text-amber-300 font-bold underline">التفاصيل ←</span>
+          </div>
+        </div>
+      )}
 
       {/* SECTION: Vibrant Core KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

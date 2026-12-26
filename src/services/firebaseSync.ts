@@ -5,7 +5,9 @@ import {
   deleteDoc,
   onSnapshot,
   getDocs,
-  getDoc
+  getDoc,
+  query,
+  limit
 } from 'firebase/firestore';
 
 import {
@@ -33,8 +35,33 @@ import {
   Announcement,
   AuditLogItem,
   CenterSettings,
-  User
+  User,
+  Expense,
+  StaffAttendanceRecord,
+  StaffPayrollRecord,
+  SessionEvaluation
 } from '../types';
+
+const COLLECTION_QUERY_LIMITS: Record<string, number> = {
+  sessions: 600,
+  attendance: 1200,
+  auditLogs: 300,
+  notifications: 200,
+  payments: 600,
+  teacherPayments: 350,
+  expenses: 600,
+  staffAttendance: 600,
+  staffPayroll: 350,
+  sessionEvaluations: 600
+};
+
+function getCollectionQuery(collectionName: string) {
+  const maxDocs = COLLECTION_QUERY_LIMITS[collectionName];
+  if (maxDocs) {
+    return query(collection(db, collectionName), limit(maxDocs));
+  }
+  return collection(db, collectionName);
+}
 
 export interface CloudSyncStatus {
   isConnected: boolean;
@@ -269,26 +296,34 @@ class FirebaseSyncService {
         teacherPaymentsSnap,
         notificationsSnap,
         announcementsSnap,
-        auditLogsSnap
+        auditLogsSnap,
+        expensesSnap,
+        staffAttendanceSnap,
+        staffPayrollSnap,
+        sessionEvaluationsSnap
       ] = await Promise.all([
-        getDocs(collection(db, 'users')),
-        getDocs(collection(db, 'students')),
-        getDocs(collection(db, 'teachers')),
-        getDocs(collection(db, 'subjects')),
-        getDocs(collection(db, 'rooms')),
-        getDocs(collection(db, 'assignments')),
-        getDocs(collection(db, 'contracts')),
-        getDocs(collection(db, 'sessions')),
-        getDocs(collection(db, 'attendance')),
-        getDocs(collection(db, 'payments')),
-        getDocs(collection(db, 'teacherPayments')),
-        getDocs(collection(db, 'notifications')),
-        getDocs(collection(db, 'announcements')),
-        getDocs(collection(db, 'auditLogs'))
+        getDocs(getCollectionQuery('users')),
+        getDocs(getCollectionQuery('students')),
+        getDocs(getCollectionQuery('teachers')),
+        getDocs(getCollectionQuery('subjects')),
+        getDocs(getCollectionQuery('rooms')),
+        getDocs(getCollectionQuery('assignments')),
+        getDocs(getCollectionQuery('contracts')),
+        getDocs(getCollectionQuery('sessions')),
+        getDocs(getCollectionQuery('attendance')),
+        getDocs(getCollectionQuery('payments')),
+        getDocs(getCollectionQuery('teacherPayments')),
+        getDocs(getCollectionQuery('notifications')),
+        getDocs(getCollectionQuery('announcements')),
+        getDocs(getCollectionQuery('auditLogs')),
+        getDocs(getCollectionQuery('expenses')),
+        getDocs(getCollectionQuery('staffAttendance')),
+        getDocs(getCollectionQuery('staffPayroll')),
+        getDocs(getCollectionQuery('sessionEvaluations'))
       ]);
 
       const mapWithId = <T extends { id: string }>(snap: typeof studentsSnap): T[] =>
-        snap.docs.map(d => ({ ...(d.data() as T), id: d.data().id || d.id }));
+        snap.docs.map(d => ({ ...(d.data() as T), id: (d.data() as any).id || d.id }));
 
       storage.replaceRemoteCollection('users', mapWithId<User>(usersSnap as any));
       storage.replaceRemoteCollection('students', mapWithId<Student>(studentsSnap));
@@ -304,6 +339,10 @@ class FirebaseSyncService {
       storage.replaceRemoteCollection('notifications', mapWithId<NotificationItem>(notificationsSnap as any));
       storage.replaceRemoteCollection('announcements', mapWithId<Announcement>(announcementsSnap as any));
       storage.replaceRemoteCollection('auditLogs', mapWithId<AuditLogItem>(auditLogsSnap as any));
+      storage.replaceRemoteCollection('expenses', mapWithId<Expense>(expensesSnap as any));
+      storage.replaceRemoteCollection('staffAttendance', mapWithId<StaffAttendanceRecord>(staffAttendanceSnap as any));
+      storage.replaceRemoteCollection('staffPayroll', mapWithId<StaffPayrollRecord>(staffPayrollSnap as any));
+      storage.replaceRemoteCollection('sessionEvaluations', mapWithId<SessionEvaluation>(sessionEvaluationsSnap as any));
 
       if (!this.isInitialized) {
         this.isInitialized = true;
@@ -378,13 +417,17 @@ class FirebaseSyncService {
       'teacherPayments',
       'notifications',
       'announcements',
-      'auditLogs'
+      'auditLogs',
+      'expenses',
+      'staffAttendance',
+      'staffPayroll',
+      'sessionEvaluations'
     ];
 
     watchedCollections.forEach(collectionName => {
       this.unsubscribers.push(
         onSnapshot(
-          collection(db, collectionName),
+          getCollectionQuery(collectionName),
           snapshot => {
             if (!snapshot.metadata.fromCache || !snapshot.empty) {
               const items = snapshot.docs.map(document => ({

@@ -1,12 +1,16 @@
 /**
  * Comprehensive Data & Report Export Utilities
- * Supports CSV (with UTF-8 BOM for Arabic Excel support), Formatted Excel HTML, JSON, and Print layouts.
+ * Supports CSV (with UTF-8 BOM for Arabic Excel support), true native XLSX workbooks (RTL), JSON, and Print layouts.
  */
+import * as XLSX from 'xlsx';
 
-export function downloadCSV(filename: string, headers: string[], rows: (string | number | undefined | null)[][]) {
-  // UTF-8 BOM (\uFEFF) ensures Excel opens Arabic characters correctly without garbled text
+export function downloadCSV(
+  filename: string,
+  headers: string[],
+  rows: (string | number | undefined | null)[][]
+) {
   const bom = '\uFEFF';
-  
+
   const csvContent = [
     headers.map(h => `"${String(h || '').replace(/"/g, '""')}"`).join(','),
     ...rows.map(row =>
@@ -37,64 +41,49 @@ export function downloadJSON(filename: string, data: any) {
   document.body.removeChild(link);
 }
 
-export function downloadExcelHTML(filename: string, sheetTitle: string, headers: string[], rows: (string | number | undefined | null)[][]) {
-  const tableRows = rows
-    .map(
-      r => `<tr>${r.map(cell => `<td style="border: 1px solid #ddd; padding: 8px; text-align: right;">${cell ?? ''}</td>`).join('')}</tr>`
-    )
-    .join('');
+/**
+ * Generates and downloads a true native Excel (.xlsx) workbook with RTL sheet direction.
+ */
+export function downloadExcelXLSX(
+  filename: string,
+  sheetTitle: string,
+  headers: string[],
+  rows: (string | number | undefined | null)[][]
+) {
+  const safeSheetName = (sheetTitle || 'Report').replace(/[\\/?*[\]:]/g, ' ').slice(0, 31);
+  const dataMatrix: (string | number)[][] = [
+    headers.map(h => String(h ?? '')),
+    ...rows.map(r => r.map(cell => (cell === null || cell === undefined ? '' : cell)))
+  ];
 
-  const tableHeaders = headers
-    .map(
-      h => `<th style="border: 1px solid #ddd; padding: 10px; background-color: #1e3a8a; color: white; text-align: right; font-weight: bold;">${h}</th>`
-    )
-    .join('');
+  const ws = XLSX.utils.aoa_to_sheet(dataMatrix);
 
-  const excelTemplate = `
-    <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
-    <head>
-      <meta charset="utf-8">
-      <!--[if gte mso 9]>
-      <xml>
-        <x:ExcelWorkbook>
-          <x:ExcelWorksheets>
-            <x:ExcelWorksheet>
-              <x:Name>${sheetTitle}</x:Name>
-              <x:WorksheetOptions>
-                <x:DisplayRightToLeft/>
-              </x:WorksheetOptions>
-            </x:ExcelWorksheet>
-          </x:ExcelWorksheets>
-        </x:ExcelWorkbook>
-      </xml>
-      <![endif]-->
-      <style>
-        body { font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif; direction: rtl; }
-        table { border-collapse: collapse; width: 100%; direction: rtl; }
-      </style>
-    </head>
-    <body dir="rtl">
-      <h2 style="color: #1e3a8a; font-family: sans-serif; text-align: right;">${sheetTitle} - The Way Center</h2>
-      <p style="color: #666; font-size: 12px; text-align: right;">تاريخ استخراج التقرير: ${new Date().toLocaleDateString('ar-EG')} - ${new Date().toLocaleTimeString('ar-EG')}</p>
-      <table>
-        <thead>
-          <tr>${tableHeaders}</tr>
-        </thead>
-        <tbody>
-          ${tableRows}
-        </tbody>
-      </table>
-    </body>
-    </html>
-  `;
+  // Set RTL display for Arabic Excel users
+  ws['!views'] = [{ rightToLeft: true }];
 
-  const blob = new Blob(['\uFEFF' + excelTemplate], { type: 'application/vnd.ms-excel;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', `${filename}_${new Date().toISOString().split('T')[0]}.xls`);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  // Auto-fit column widths reasonably
+  ws['!cols'] = headers.map((header, colIdx) => {
+    const maxDataLen = rows.reduce((max, row) => {
+      const val = String(row[colIdx] ?? '');
+      return Math.max(max, val.length);
+    }, String(header ?? '').length);
+    return { wch: Math.min(48, Math.max(12, maxDataLen + 4)) };
+  });
+
+  const wb = XLSX.utils.book_new();
+  wb.Workbook = { Views: [{ RTL: true }] };
+  XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
+
+  const dateStamp = new Date().toISOString().split('T')[0];
+  XLSX.writeFile(wb, `${filename}_${dateStamp}.xlsx`);
+}
+
+// Keep existing callers upgraded transparently to true native .xlsx export
+export function downloadExcelHTML(
+  filename: string,
+  sheetTitle: string,
+  headers: string[],
+  rows: (string | number | undefined | null)[][]
+) {
+  downloadExcelXLSX(filename, sheetTitle, headers, rows);
 }

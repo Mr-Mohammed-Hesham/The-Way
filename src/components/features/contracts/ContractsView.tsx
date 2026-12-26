@@ -9,7 +9,8 @@ import {
   Calendar,
   AlertTriangle,
   CheckCircle2,
-  Clock
+  Clock,
+  MessageCircle
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { Badge } from '../../common/Badge';
@@ -17,6 +18,7 @@ import { ConfirmModal } from '../../common/ConfirmModal';
 import { ViewOnlyBanner } from '../../common/ViewOnlyBanner';
 import { Contract, ContractStatus } from '../../../types';
 import { formatCurrency, formatArabicDate } from '../../../utils/formatters';
+import { buildContractReminderMessage, buildWhatsAppUrl } from '../../../utils/whatsapp';
 
 interface ContractsViewProps {
   onOpenAddContract: () => void;
@@ -122,6 +124,19 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
 
           const remainingSessions = Math.max(0, contract.totalSessions - contract.usedSessions);
           const completionPct = Math.min(100, Math.round((contract.usedSessions / contract.totalSessions) * 100));
+          const contractWaUrl = student
+            ? buildWhatsAppUrl(
+                student.parent?.whatsapp || student.parent?.phone,
+                buildContractReminderMessage({
+                  centerName: settings.centerName,
+                  student,
+                  contract,
+                  remainingSessions,
+                  remainingAmount,
+                  currency: settings.currency
+                })
+              )
+            : null;
 
           return (
             <div
@@ -178,14 +193,28 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
               </div>
 
               {/* Actions Bar */}
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                <button
-                  onClick={() => onOpenAddPaymentForContract(contract.studentId, contract.id)}
-                  className="flex items-center gap-1 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold transition-colors"
-                >
-                  <CreditCard className="w-3.5 h-3.5" />
-                  <span>سداد دفعة</span>
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => onOpenAddPaymentForContract(contract.studentId, contract.id)}
+                    className="flex items-center gap-1 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <CreditCard className="w-3.5 h-3.5" />
+                    <span>سداد دفعة</span>
+                  </button>
+                  {contractWaUrl && (
+                    <a
+                      href={contractWaUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-1 px-2.5 py-1.5 bg-[#25D366]/12 hover:bg-[#25D366]/20 text-emerald-700 border border-emerald-300/70 rounded-xl text-xs font-bold transition-colors"
+                      title="إرسال تذكير بالعقد عبر واتساب"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>واتساب</span>
+                    </a>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-1">
                   <button
