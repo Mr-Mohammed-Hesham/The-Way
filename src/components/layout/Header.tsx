@@ -19,7 +19,8 @@ import {
   Copy,
   Check,
   X,
-  BookOpen
+  BookOpen,
+  Radio
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { formatArabicDate } from '../../utils/formatters';
@@ -27,6 +28,7 @@ import { UserRole } from '../../types';
 import { TheWayLogo } from '../common/TheWayLogo';
 import { InstallAppButton } from '../common/InstallAppPrompt';
 import { TeachingFilesButton } from '../common/TeachingFilesButton';
+import { openQuranRadioModal } from '../common/QuranRadioPlayer';
 import { ConfirmModal } from '../common/ConfirmModal';
 import {
   EducationQuote,
@@ -572,6 +574,16 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Scrollable compact actions row on mobile */}
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          <button
+            type="button"
+            onClick={() => openQuranRadioModal()}
+            className="flex items-center gap-1 px-2.5 py-1.5 shrink-0 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 rounded-xl text-[11px] font-bold border border-emerald-300/80 dark:border-emerald-700/70 cursor-pointer"
+            title="إذاعة القرآن الكريم مباشر"
+          >
+            <Radio className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span>القرآن</span>
+          </button>
+
           {canAddContract && (
             <button
               type="button"
@@ -666,6 +678,16 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => openQuranRadioModal()}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-emerald-300/80 dark:border-emerald-700/70 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold transition-all cursor-pointer"
+            title="إذاعة القرآن الكريم مباشر"
+          >
+            <Radio className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span>إذاعة القرآن</span>
+          </button>
+
           <button
             type="button"
             onClick={() => syncWithFirebase()}

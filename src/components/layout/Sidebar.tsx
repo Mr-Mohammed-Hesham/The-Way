@@ -29,6 +29,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import { AppSection } from '../../types';
 import { TeachingFilesButton } from '../common/TeachingFilesButton';
+import { openQuranRadioModal } from '../common/QuranRadioPlayer';
 import { ConfirmModal } from '../common/ConfirmModal';
 
 interface SidebarProps {
@@ -282,8 +283,25 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
             })}
         </nav>
 
-        {/* Teaching Files Drive Quick Link (Teachers & Admin) */}
-        <div className="relative z-10 px-3 py-2">
+        {/* Quran Radio & Teaching Files Quick Links */}
+        <div className="relative z-10 px-3 py-2 space-y-2">
+          <button
+            type="button"
+            onClick={() => {
+              openQuranRadioModal();
+              onClose();
+            }}
+            className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl bg-gradient-to-l from-emerald-600/30 via-teal-600/20 to-slate-900/60 hover:from-emerald-600/45 hover:to-teal-600/35 text-emerald-100 border border-emerald-400/35 text-xs font-extrabold transition-all cursor-pointer active:scale-95 shadow-xs"
+            title="إذاعة القرآن الكريم مباشر"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <span className="w-7 h-7 rounded-xl bg-emerald-500/25 border border-emerald-400/40 flex items-center justify-center shrink-0">
+                <Radio className="w-4 h-4 text-emerald-300" />
+              </span>
+              <span className="truncate">إذاعة القرآن الكريم</span>
+            </span>
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+          </button>
           <TeachingFilesButton variant="sidebar" user={currentUser} />
         </div>
 

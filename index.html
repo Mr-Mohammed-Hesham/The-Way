@@ -111,14 +111,16 @@
         );
       });
 
-      // Register Service Worker
+      // Register Service Worker with matching scope
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          const swPath = window.location.pathname.startsWith('/The-Way') ? '/The-Way/sw.js' : './sw.js';
+          const isSubpath = window.location.pathname.startsWith('/The-Way');
+          const swPath = isSubpath ? '/The-Way/sw.js' : './sw.js';
+          const swScope = isSubpath ? '/The-Way/' : './';
           navigator.serviceWorker
-            .register(swPath)
+            .register(swPath, { scope: swScope })
             .catch(() => {
-              navigator.serviceWorker.register('./sw.js').catch(() => {});
+              navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
             });
         });
       }

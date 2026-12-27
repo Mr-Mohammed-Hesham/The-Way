@@ -11,6 +11,7 @@ import { AnnouncementsBar } from './components/layout/AnnouncementsBar';
 import { ToastContainer } from './components/layout/ToastContainer';
 import { GlobalSearchModal } from './components/layout/GlobalSearchModal';
 import { LoginView } from './components/auth/LoginView';
+import { QuranRadioPlayer } from './components/common/QuranRadioPlayer';
 
 // Modals
 import { ReceiptModal } from './components/common/ReceiptModal';
@@ -359,6 +360,9 @@ const MainContent: React.FC = () => {
         }}
         targetUser={editProfileTargetUser}
       />
+
+      {/* Persistent Live Quran Radio Player */}
+      <QuranRadioPlayer />
 
       {/* Interactive Toast Notifications */}
       <ToastContainer />

@@ -128,14 +128,15 @@ export const InstallAppButton: React.FC<{
         const { outcome } = await activePrompt.userChoice;
         if (outcome === 'accepted') {
           setJustInstalled(true);
-          setDeferredPrompt(null);
-          if (typeof window !== 'undefined') {
-            window.deferredPrompt = null;
-          }
           showInstalledNotice();
         }
       } catch (err) {
         console.warn('Native install prompt failed:', err);
+      } finally {
+        setDeferredPrompt(null);
+        if (typeof window !== 'undefined') {
+          window.deferredPrompt = null;
+        }
       }
     }
   }, [deferredPrompt, showInstalledNotice]);
