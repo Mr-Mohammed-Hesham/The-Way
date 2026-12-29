@@ -46,16 +46,12 @@
     <link rel="image_src" href="/The-Way/logo.png" />
 
     <!-- Favicon & PWA Icons (Generated from logo) -->
-    <link rel="icon" type="image/png" sizes="32x32" href="/The-Way/favicon-32x32.png" />
-    <link rel="icon" type="image/png" sizes="64x64" href="/The-Way/favicon.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/The-Way/pwa-192x192.png" />
-    <link rel="shortcut icon" href="/The-Way/favicon.ico" />
-    <link
-      rel="apple-touch-icon"
-      sizes="180x180"
-      href="/The-Way/apple-touch-icon.png"
-    />
-    <link rel="manifest" href="/The-Way/manifest.json" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="./favicon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./pwa-192x192.png" />
+    <link rel="shortcut icon" href="./favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <link rel="manifest" href="./manifest.json" />
 
     <script>
       // Ensure absolute URLs for social share crawlers that require fully qualified URLs
@@ -85,45 +81,18 @@
     />
     <meta name="apple-mobile-web-app-title" content="The Way" />
 
-    <!-- PWA Installation -->
+    <!-- PWA Installation (matching Records repository mechanism) -->
     <script>
-      window.deferredPrompt = null;
-
+      window.__pwaInstallPrompt = null;
       window.addEventListener('beforeinstallprompt', (e) => {
         e.preventDefault();
-        window.deferredPrompt = e;
-
-        window.dispatchEvent(
-          new CustomEvent('theway:pwa-ready', {
-            detail: e,
-          })
-        );
-
-        if (window.onBeforeInstallPrompt) {
-          window.onBeforeInstallPrompt(e);
-        }
+        window.__pwaInstallPrompt = e;
+        window.dispatchEvent(new CustomEvent('theway:pwa-ready', { detail: e }));
       });
-
       window.addEventListener('appinstalled', () => {
-        window.deferredPrompt = null;
-        window.dispatchEvent(
-          new CustomEvent('theway:pwa-installed')
-        );
+        window.__pwaInstallPrompt = null;
+        window.dispatchEvent(new CustomEvent('theway:pwa-installed'));
       });
-
-      // Register Service Worker with matching scope
-      if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          const isSubpath = window.location.pathname.startsWith('/The-Way');
-          const swPath = isSubpath ? '/The-Way/sw.js' : './sw.js';
-          const swScope = isSubpath ? '/The-Way/' : './';
-          navigator.serviceWorker
-            .register(swPath, { scope: swScope })
-            .catch(() => {
-              navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
-            });
-        });
-      }
     </script>
 
     <!-- Typography -->
@@ -167,8 +136,8 @@
         }
       }
     </style>
-    <script type="module" crossorigin src="/The-Way/assets/index-BtOmloJT.js"></script>
-    <link rel="stylesheet" crossorigin href="/The-Way/assets/index-C1s0ErQh.css">
+    <script type="module" crossorigin src="/The-Way/assets/index-VyaniCLt.js"></script>
+    <link rel="stylesheet" crossorigin href="/The-Way/assets/index-CNr-b_BA.css">
   </head>
 
   <body
