@@ -1,9 +1,10 @@
 // The Way Training Center - Progressive Web App Service Worker
-const CACHE_NAME = 'the-way-cache-v3';
+const CACHE_NAME = 'the-way-cache-v12';
 const STATIC_ASSETS = [
   './manifest.json',
   './logo.png',
-  './logo.svg',
+  './favicon.ico',
+  './favicon-32x32.png',
   './favicon.png',
   './pwa-192x192.png',
   './pwa-512x512.png',
@@ -38,14 +39,22 @@ self.addEventListener('fetch', (event) => {
   const url = event.request.url;
   if (!url.startsWith('http')) return;
 
-  // Never cache Vite dev modules, HMR endpoints, or Firebase API calls
+  // Never cache Vite dev modules, HMR endpoints, or Firebase/Google Auth requests
   if (
     url.includes('/src/') ||
     url.includes('/node_modules/') ||
     url.includes('/@vite/') ||
     url.includes('/@fs/') ||
+    url.includes('/__/') ||
     url.includes('googleapis.com') ||
-    url.includes('firebaseio.com')
+    url.includes('firebaseio.com') ||
+    url.includes('firebaseapp.com') ||
+    url.includes('web.app') ||
+    url.includes('accounts.google.com') ||
+    url.includes('apis.google.com') ||
+    url.includes('gstatic.com') ||
+    url.includes('qurango.net') ||
+    url.includes('mp3quran.net')
   ) {
     return;
   }
